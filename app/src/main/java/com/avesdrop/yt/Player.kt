@@ -16,7 +16,18 @@ import android.content.pm.ActivityInfo
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
+import android.text.Html
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.TextButton
+import androidx.compose.ui.graphics.Color
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import org.schabi.newpipe.extractor.stream.SubtitlesStream
 import androidx.compose.ui.Alignment
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.Text
@@ -81,7 +92,25 @@ fun sources(info: StreamInfo, maxSize: Int = 1080): List<Pair<String, MediaSourc
 @Composable
 fun VideoPlayer(info: StreamInfo) {
     val context = LocalContext.current
-    var cap by remember(info) { mutableIntStateOf(1080) }
+    var cap by remember(info) { mutableIntStateOf(720) }
+    val history = remember { context.getSharedPreferences("history", 0) }
+    val resumeAt = remember(info) { if (info.duration > 0) history.getLong(info.id, 0L) else 0L }
+    var pill by remember(info) { mutableStateOf(resumeAt > 5_000) }
+    var position by remember(info) { mutableLongStateOf(0L) }
+    var track by remember(info) { mutableStateOf<SubtitlesStream?>(null) }
+    var cues by remember(info) { mutableStateOf(emptyList<Cue>()) }
+    var menu by remember { mutableStateOf(false) }
+    fun save(at: Long) {
+        if (info.duration <= 0) return
+        if (at > info.duration * 1000 - 10_000) history.edit().remove(info.id).apply()
+        else if (at > 15_000) history.edit().putLong(info.id, at).apply()
+    }
+    LaunchedEffect(track) {
+        cues = emptyList()
+        val wanted = track ?: return@LaunchedEffect
+        cues = withContext(Dispatchers.IO) { runCatching { subtitles(wanted.content) }.getOrDefault(emptyList()) }
+        if (cues.isEmpty()) track = null
+    }
     var fullscreen by remember(info) { mutableStateOf(false) }
     val options = remember(info, cap) { sources(info, cap) }
     val latest by rememberUpdatedState(options)
@@ -146,6 +175,7 @@ fun VideoPlayer(info: StreamInfo) {
         PlaybackService.player = player
         context.startService(Intent(context, PlaybackService::class.java))
         onDispose {
+            save(player.currentPosition)
             PlaybackService.end()
             context.stopService(Intent(context, PlaybackService::class.java))
             player.release()
@@ -161,6 +191,20 @@ fun VideoPlayer(info: StreamInfo) {
         }
     }
 
+    LaunchedEffect(player) {
+        var played = 0
+        while (true) {
+            delay(250)
+            position = player.currentPosition
+            if (player.isPlaying) {
+                played++
+                if (played >= 32) pill = false // the pill stays for about 8 seconds
+                if (played % 20 == 0) save(position)
+            }
+        }
+    }
+
+    Box(if (fullscreen || pip) Modifier.fillMaxSize() else Modifier.fillMaxWidth().aspectRatio(16f / 9f)) {
     AndroidView(
         factory = {
             PlayerView(it).apply {
@@ -169,11 +213,62 @@ fun VideoPlayer(info: StreamInfo) {
             }
         },
         update = { it.player = player; it.useController = !pip; it.setFullscreenButtonState(fullscreen) },
-        modifier = if (fullscreen || pip) Modifier.fillMaxSize() else Modifier.fillMaxWidth().aspectRatio(16f / 9f),
+        modifier = Modifier.fillMaxSize(),
     )
+        if (pill && !pip) {
+            val s = resumeAt / 1000
+            val time = if (s >= 3600) "%d:%02d:%02d".format(s / 3600, s / 60 % 60, s % 60) else "%d:%02d".format(s / 60, s % 60)
+            Text(
+                "Skip to $time",
+                Modifier.align(Alignment.TopCenter).padding(top = 12.dp)
+                    .background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(50))
+                    .clickable { player.seekTo(resumeAt); pill = false }
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                color = Color.White,
+            )
+        }
+        cues.lastOrNull { position >= it.start && position < it.end }?.let {
+            Text(
+                it.text,
+                Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp, start = 16.dp, end = 16.dp)
+                    .background(Color.Black.copy(alpha = 0.7f)).padding(horizontal = 6.dp),
+                color = Color.White,
+            )
+        }
+    }
     Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
         Text("Playing ${options.getOrNull(index)?.first ?: "nothing"}", Modifier.padding(horizontal = 16.dp))
+        if (info.subtitles.isNotEmpty()) Box {
+            TextButton(onClick = { menu = true }) { Text(track?.displayLanguageName?.let { "CC: $it" } ?: "CC off") }
+            DropdownMenu(menu, onDismissRequest = { menu = false }) {
+                DropdownMenuItem(text = { Text("Off") }, onClick = { track = null; menu = false })
+                info.subtitles.forEach { option ->
+                    val auto = if (option.isAutoGenerated) " (auto)" else ""
+                    DropdownMenuItem(text = { Text(option.displayLanguageName + auto) }, onClick = { track = option; menu = false })
+                }
+            }
+        }
         qualities.forEach { size -> TextButton(onClick = { index = 0; error = ""; cap = size }) { Text("${size}p") } }
     }
     if (error.isNotEmpty()) Text(error, Modifier.padding(16.dp))
+}
+
+private class Cue(val start: Long, val end: Long, val text: String)
+
+private fun millis(time: String) =
+    (time.split(':').fold(0.0) { total, part -> total * 60 + part.toDouble() } * 1000).toLong()
+
+/** Downloads a track as WebVTT and reads its cues. */
+private fun subtitles(url: String): List<Cue> {
+    val vtt = Engine.text(url.replace(Regex("fmt=[^&]*"), "fmt=vtt"))
+    return vtt.replace("\r", "").split("\n\n").mapNotNull { block ->
+        val lines = block.lines()
+        val at = lines.indexOfFirst { "-->" in it }
+        if (at < 0) return@mapNotNull null
+        val start = millis(lines[at].substringBefore("-->").trim())
+        val end = millis(lines[at].substringAfter("-->").trim().substringBefore(' '))
+        val raw = lines.drop(at + 1).joinToString("\n").replace(Regex("<[^>]*>"), "")
+        val text = raw.lines().joinToString("\n") { Html.fromHtml(it, Html.FROM_HTML_MODE_COMPACT).toString().trim() }.trim()
+        if (text.isEmpty()) null else Cue(start, end, text)
+    }
 }

@@ -52,6 +52,8 @@ object Engine {
 
     fun reset() = downloader.reset()
 
+    fun text(url: String): String = downloader.get(url).responseBody()
+
     fun suggest(query: String): List<String> = ServiceList.YouTube.suggestionExtractor.suggestionList(query)
 
     fun search(query: String): List<StreamInfoItem> {

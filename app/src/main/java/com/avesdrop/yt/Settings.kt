@@ -15,7 +15,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.schabi.newpipe.extractor.stream.StreamInfoItem
 
-private val FILES = listOf("shorts", "library", "settings")
+private val FILES = listOf("shorts", "library", "settings", "history")
 private fun Context.prefs(name: String) = getSharedPreferences(name, Context.MODE_PRIVATE)
 fun favorPopular(context: Context) = context.prefs("settings").getBoolean("popular", true)
 
@@ -33,6 +33,7 @@ private fun export(context: Context, uri: Uri) {
             val (type, data) = when (value) {
                 is Set<*> -> "set" to JSONArray(value.toList())
                 is Float -> "float" to value.toDouble()
+                is Long -> "long" to value
                 is Boolean -> "boolean" to value
                 else -> "string" to value.toString()
             }
@@ -47,7 +48,8 @@ private fun restore(context: Context, uri: Uri) {
     val root = JSONObject(context.contentResolver.openInputStream(uri)!!.use { it.readBytes().decodeToString() })
     require(root.optString("app") == "com.avesdrop.yt") { "Not a backup from this app" }
     // Read every section first, so a damaged file changes nothing.
-    val edits = FILES.map { file ->
+    // Backups from earlier builds have no history; leave the current one alone then.
+    val edits = FILES.filter { it != "history" || root.has(it) }.map { file ->
         val json = root.getJSONObject(file)
         val edit = context.prefs(file).edit().clear()
         json.keys().forEach { key ->
@@ -55,6 +57,7 @@ private fun restore(context: Context, uri: Uri) {
             when (entry.getString("type")) {
                 "set" -> entry.getJSONArray("data").let { a -> edit.putStringSet(key, (0 until a.length()).map(a::getString).toSet()) }
                 "float" -> edit.putFloat(key, entry.getDouble("data").toFloat())
+                "long" -> edit.putLong(key, entry.getLong("data"))
                 "boolean" -> edit.putBoolean(key, entry.getBoolean("data"))
                 else -> edit.putString(key, entry.getString("data"))
             }
@@ -88,6 +91,11 @@ fun SettingsScreen() {
         OutlinedButton(onClick = { load.launch(arrayOf("*/*")) }) { Text("Restore") }
         Text("Restoring replaces your current channels, playlists, Shorts creators and learning.")
         OutlinedButton(onClick = { checkNow(context); message = "Checking in the background" }) { Text("Check for new uploads now") }
+        var confirm by remember { mutableStateOf(false) }
+        OutlinedButton(onClick = {
+            if (confirm) attempt("Watch history cleared") { context.prefs("history").edit().clear().apply() }
+            confirm = !confirm
+        }) { Text(if (confirm) "Tap again to clear" else "Clear watch history") }
         Text(message, Modifier.padding(top = 16.dp))
     }
 }

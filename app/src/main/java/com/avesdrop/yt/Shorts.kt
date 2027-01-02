@@ -176,10 +176,12 @@ private fun Feed(store: Store, creators: List<String>, menu: () -> Unit, manage:
     var reload by remember { mutableIntStateOf(0) }
     var paused by remember { mutableStateOf(false) }
     val window = (LocalContext.current as Activity).window
-    DisposableEffect(Unit) {
+    // System bars show while paused and hide while playing.
+    DisposableEffect(paused) {
         val bars = window.insetsController
         bars?.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-        bars?.hide(android.view.WindowInsets.Type.systemBars())
+        val types = android.view.WindowInsets.Type.systemBars()
+        if (paused) bars?.show(types) else bars?.hide(types)
         onDispose { bars?.show(android.view.WindowInsets.Type.systemBars()) }
     }
     @Composable
