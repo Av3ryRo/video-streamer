@@ -34,14 +34,14 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge(bars, bars)
         setContent {
             MaterialTheme(colorScheme = darkColorScheme()) {
-                Surface(Modifier.fillMaxSize()) { App() }
+                Surface(Modifier.fillMaxSize()) { Root() }
             }
         }
     }
 }
 
 @Composable
-private fun App() {
+fun App() {
     var query by remember { mutableStateOf("") }
     var focused by remember { mutableStateOf(false) }
     var suggestions by remember { mutableStateOf(emptyList<String>()) }
@@ -65,7 +65,7 @@ private fun App() {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: SignInConfirmNotBotException) {
-                status = "YouTube challenged this VPN server. Switch server, then tap Retry."
+                status = "YouTube challenged this connection. Change network, then tap Retry."
                 retry = { load(block, done) }
             } catch (e: Exception) {
                 retry = { load(block, done) }
@@ -99,7 +99,7 @@ private fun App() {
         else { focus.clearFocus(); results = emptyList(); query = "" }
     }
 
-    Column(Modifier.fillMaxSize().safeDrawingPadding()) {
+    Column(Modifier.fillMaxSize()) {
         val current = video
         if (current != null) {
             VideoPlayer(current)
@@ -121,7 +121,7 @@ private fun App() {
         if (status.isNotEmpty()) Text(status, Modifier.align(Alignment.CenterHorizontally).padding(16.dp))
         if (status.isNotEmpty()) retry?.let { again ->
             Button(
-                onClick = { Engine.reset(); again() },
+                onClick = { load({ Engine.reset() }) { again() } },
                 modifier = Modifier.align(Alignment.CenterHorizontally),
             ) { Text("Retry") }
         }

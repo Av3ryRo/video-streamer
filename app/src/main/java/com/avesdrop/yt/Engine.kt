@@ -1,7 +1,9 @@
 package com.avesdrop.yt
 
-import okhttp3.Cookie
-import okhttp3.HttpUrl
+import org.schabi.newpipe.extractor.channel.ChannelInfo
+import org.schabi.newpipe.extractor.channel.ChannelInfoItem
+import org.schabi.newpipe.extractor.channel.tabs.ChannelTabInfo
+import org.schabi.newpipe.extractor.channel.tabs.ChannelTabs
 import okhttp3.OkHttpClient
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.schabi.newpipe.extractor.NewPipe
@@ -15,29 +17,11 @@ import org.schabi.newpipe.extractor.stream.StreamInfoItem
 
 const val USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:140.0) Gecko/20100101 Firefox/140.0"
 
-/** Anonymous cookies, held in memory only: gone when the app closes. */
-private object Cookies {
-    private val store = mutableMapOf<String, Cookie>()
-
-    @Synchronized
-    fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) {
-        cookies.forEach { store["${it.domain}|${it.path}|${it.name}"] = it }
-    }
-
-    @Synchronized
-    fun loadForRequest(url: HttpUrl): List<Cookie> =
-        store.values.filter { it.matches(url) && it.expiresAt > System.currentTimeMillis() }
-
-    @Synchronized
-    fun clear() = store.clear()
-}
-
 private class HttpDownloader : Downloader() {
     private val client = OkHttpClient()
 
-    /** Forget cookies and drop connections opened through the previous VPN server. */
+    /** Drop connections opened through the previous VPN server. */
     fun reset() {
-        Cookies.clear()
         client.connectionPool.evictAll()
     }
 
@@ -51,12 +35,7 @@ private class HttpDownloader : Downloader() {
             builder.removeHeader(name)
             values.forEach { builder.addHeader(name, it) }
         }
-        val url = builder.build().url
-        val cookies = request.headers()["Cookie"].orEmpty() +
-            Cookies.loadForRequest(url).map { "${it.name}=${it.value}" }
-        if (cookies.isNotEmpty()) builder.header("Cookie", cookies.joinToString("; "))
         client.newCall(builder.build()).execute().use {
-            Cookies.saveFromResponse(it.request.url, Cookie.parseAll(it.request.url, it.headers))
             if (it.code == 429) throw ReCaptchaException("YouTube is rate limiting this IP", request.url())
             return Response(it.code, it.message, it.headers.toMultimap(), it.body?.string(), it.request.url.toString())
         }
@@ -80,4 +59,19 @@ object Engine {
     }
 
     fun video(url: String): StreamInfo = StreamInfo.getInfo(ServiceList.YouTube, url)
+}
+
+private const val CHANNELS_FILTER = "channels"
+
+fun Engine.searchChannels(query: String): List<ChannelInfoItem> {
+    val extractor = ServiceList.YouTube.getSearchExtractor(query, listOf(CHANNELS_FILTER), "")
+    extractor.fetchPage()
+    return extractor.initialPage.items.filterIsInstance<ChannelInfoItem>()
+}
+
+/** First page of a channel's Shorts tab; empty when it has none. */
+fun Engine.shorts(channelUrl: String): List<StreamInfoItem> {
+    val tab = ChannelInfo.getInfo(ServiceList.YouTube, channelUrl).tabs
+        .firstOrNull { ChannelTabs.SHORTS in it.contentFilters } ?: return emptyList()
+    return ChannelTabInfo.getInfo(ServiceList.YouTube, tab).relatedItems.filterIsInstance<StreamInfoItem>()
 }
