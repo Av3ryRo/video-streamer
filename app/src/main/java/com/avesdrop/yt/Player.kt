@@ -49,6 +49,7 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.source.MediaSource
@@ -119,7 +120,9 @@ fun VideoPlayer(info: StreamInfo, mini: Boolean, expand: () -> Unit) {
         if (cues.isEmpty()) track = null
     }
     var fullscreen by remember(info) { mutableStateOf(false) }
-    val options = remember(info, cap) { sources(info, cap) }
+    var fresh by remember(info) { mutableStateOf(info) }
+    var refused by remember(info) { mutableIntStateOf(0) }
+    val options = remember(fresh, cap) { sources(fresh, cap) }
     val latest by rememberUpdatedState(options)
     val qualities = remember(info) {
         info.videoOnlyStreams.filter { it.codec.orEmpty().startsWith("avc1") }
@@ -171,11 +174,19 @@ fun VideoPlayer(info: StreamInfo, mini: Boolean, expand: () -> Unit) {
         }
     }
 
+    // A 403 gets fresh links, twice at most, before the backup source is used.
+    LaunchedEffect(refused) {
+        if (refused == 0) return@LaunchedEffect
+        delay(2000)
+        val again = withContext(Dispatchers.IO) { runCatching { Engine.video(info.url) }.getOrNull() }
+        if (again != null) fresh = again else if (index < latest.lastIndex) index++
+    }
     DisposableEffect(player) {
         val listener = object : Player.Listener {
             override fun onPlayerError(e: PlaybackException) {
                 error += "${latest[index].first}: ${e.errorCodeName} ${e.cause?.message.orEmpty()}\n"
-                if (index < latest.lastIndex) index++
+                val status = (e.cause as? HttpDataSource.InvalidResponseCodeException)?.responseCode
+                if (status == 403 && refused < 2) refused++ else if (index < latest.lastIndex) index++
             }
 
             override fun onPlaybackStateChanged(state: Int) {
@@ -284,6 +295,10 @@ fun VideoPlayer(info: StreamInfo, mini: Boolean, expand: () -> Unit) {
         }
     }
     if (mini) return
+    Text(
+        "Playing ${options.getOrNull(index)?.first ?: "nothing"}" + if (refused > 0) " · links refreshed $refused×" else "",
+        Modifier.padding(horizontal = 12.dp), style = androidx.compose.material3.MaterialTheme.typography.labelSmall,
+    )
     if (error.isNotEmpty()) Text(error, Modifier.padding(16.dp))
 }
 

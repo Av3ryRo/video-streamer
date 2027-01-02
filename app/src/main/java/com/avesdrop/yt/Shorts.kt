@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.Intent
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.res.painterResource
 import android.view.WindowInsetsController
@@ -38,6 +39,9 @@ import kotlinx.coroutines.*
 import org.schabi.newpipe.extractor.channel.ChannelInfoItem
 import org.schabi.newpipe.extractor.stream.StreamInfo
 import org.schabi.newpipe.extractor.stream.StreamInfoItem
+
+/** True while a channel, playlist or video page is on top of the Shorts. */
+var shortsCovered by mutableStateOf(false)
 
 private class Store(context: Context) {
     private val prefs = context.getSharedPreferences("shorts", Context.MODE_PRIVATE)
@@ -241,11 +245,11 @@ private fun Feed(
     fun stream(url: String) = cache.getOrPut(url) { scope.async(Dispatchers.IO) { runCatching { Engine.video(url) } } }
 
     // System bars show while paused and hide while playing.
-    DisposableEffect(paused) {
+    DisposableEffect(paused, shortsCovered) {
         val bars = window.insetsController
         val types = android.view.WindowInsets.Type.systemBars()
         bars?.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-        if (paused) bars?.show(types) else bars?.hide(types)
+        if (paused || shortsCovered) bars?.show(types) else bars?.hide(types)
         onDispose { bars?.show(types) }
     }
     LaunchedEffect(reload) {
@@ -302,18 +306,20 @@ private fun Feed(
             }
         }
         val channel = info?.uploaderName ?: entry.channel
+        var titleHeight by remember { mutableIntStateOf(0) }
+        val titleSpace = with(androidx.compose.ui.platform.LocalDensity.current) { titleHeight.toDp() }
 
         Box(Modifier.fillMaxSize().clickable { paused = !paused }) {
             Column(Modifier.fillMaxSize()) {
                 Box(Modifier.weight(1f).fillMaxWidth()) {
                     AsyncImage(entry.thumbnail, null, Modifier.fillMaxSize())
-                    if (near && info != null) ShortPlayer(info, active, paused) {
+                    if (near && info != null) ShortPlayer(info, active, paused || shortsCovered) {
                         if (!viewing) store.watched(entry.creator, entry.url, it, info.duration)
                     }
                     Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(64.dp)
                         .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black))))
                 }
-                Column(Modifier.padding(start = 12.dp, end = 12.dp, bottom = 32.dp)) {
+                Column(Modifier.onSizeChanged { titleHeight = it.height }.padding(start = 12.dp, end = 12.dp, bottom = 32.dp)) {
                     Text(entry.title, Modifier.clickable(enabled = info != null) { paused = true; sheet = "Description" }, maxLines = 2)
                     Row(
                         Modifier.clickable(enabled = info != null) { info?.let { openChannel(it.uploaderUrl, it.uploaderName) } }.padding(top = 8.dp),
@@ -334,7 +340,7 @@ private fun Feed(
                 Box(Modifier.safeDrawingPadding()) { IconAction(R.drawable.ui_menu, "", menu) }
             }
             if (active && paused && info != null) Column(
-                Modifier.align(Alignment.BottomEnd).padding(bottom = 48.dp),
+                Modifier.align(Alignment.BottomEnd).padding(bottom = titleSpace + 24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 IconAction(R.drawable.ui_like, compact(info.likeCount)) {}

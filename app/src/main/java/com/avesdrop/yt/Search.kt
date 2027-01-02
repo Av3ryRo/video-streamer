@@ -50,7 +50,7 @@ private fun matches(item: InfoItem, type: Int, length: Int, age: Int, hidden: Se
 }
 
 @Composable
-fun App(open: (String) -> Unit, openChannel: (String, String) -> Unit) {
+fun App(menu: () -> Unit, open: (String) -> Unit, openChannel: (String, String) -> Unit) {
     var field by remember { mutableStateOf(TextFieldValue("")) }
     var focused by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
@@ -130,9 +130,14 @@ fun App(open: (String) -> Unit, openChannel: (String, String) -> Unit) {
     BackHandler(!atHome) { leave() }
 
     Column(Modifier.fillMaxSize()) {
-        if (atHome) Spacer(Modifier.weight(0.6f))
+        if (atHome) {
+            IconAction(R.drawable.ui_menu, "", menu)
+            Spacer(Modifier.weight(0.6f))
+        }
         Row(Modifier.padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (!atHome) IconAction(R.drawable.ui_back, "") { leave() }
+            // Back arrow while typing, sidebar button on the results.
+            if (focused) IconAction(R.drawable.ui_back, "") { leave() }
+            else if (!atHome) IconAction(R.drawable.ui_menu, "", menu)
             TextField(
                 value = field,
                 onValueChange = { field = it },
@@ -142,7 +147,7 @@ fun App(open: (String) -> Unit, openChannel: (String, String) -> Unit) {
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(onSearch = { search(field.text) }),
             )
-            IconAction(R.drawable.ui_filter, "") { filtering = true }
+            if (!atHome) IconAction(R.drawable.ui_filter, "") { filtering = true }
         }
         if (atHome) Spacer(Modifier.weight(1f))
         else if (focused) LazyColumn(Modifier.weight(1f)) {
