@@ -3,6 +3,7 @@
 package com.avesdrop.yt
 
 import android.content.Context
+import android.view.LayoutInflater
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -228,7 +229,11 @@ private fun ShortPlayer(info: StreamInfo, active: Boolean) {
 
     Box(Modifier.fillMaxSize().clickable { player.playWhenReady = !player.playWhenReady }) {
         AndroidView(
-            factory = { PlayerView(it).apply { useController = false; setShutterBackgroundColor(android.graphics.Color.TRANSPARENT); keepScreenOn = true; isClickable = false } },
+            // Inflated from XML because only XML can select a TextureView.
+            factory = {
+                (LayoutInflater.from(it).inflate(R.layout.short_player, null) as PlayerView)
+                    .apply { keepScreenOn = true; isClickable = false }
+            },
             update = { it.player = player },
             modifier = Modifier.fillMaxSize(),
         )

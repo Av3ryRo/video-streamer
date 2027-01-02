@@ -49,10 +49,10 @@ fun sources(info: StreamInfo, maxSize: Int = 1080): List<Pair<String, MediaSourc
             )
         )
     if (video != null && audio != null) {
-        list += "${video.height}p" to MergingMediaSource(src(video.content), src(audio.content))
+        list += "${minOf(video.width, video.height)}p" to MergingMediaSource(src(video.content), src(audio.content))
     }
     info.videoStreams.filter { it.direct() }.maxByOrNull { it.height }
-        ?.let { list += "${it.height}p fallback" to src(it.content) }
+        ?.let { list += "${minOf(it.width, it.height)}p fallback" to src(it.content) }
     if (info.hlsUrl.isNotEmpty()) {
         val hls = "HLS" to HlsMediaSource.Factory(http).createMediaSource(MediaItem.fromUri(info.hlsUrl))
         // Live streams play best over HLS.
