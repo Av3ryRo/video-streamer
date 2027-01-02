@@ -78,20 +78,19 @@ private fun ChannelPage(key: String, info: ChannelInfo, open: (String) -> Unit, 
     var more by remember { mutableStateOf(false) }
     var about by remember { mutableStateOf(false) }
     var tab by remember { mutableIntStateOf(0) }
-    var playlist by remember { mutableStateOf<PlaylistInfoItem?>(null) }
     var handle by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(info.url) { handle = withContext(Dispatchers.IO) { Engine.handle(info.url) } }
-    val loaded by produceState<Result<List<InfoItem>>?>(null, tab, playlist) {
+    val loaded by produceState<Result<List<InfoItem>>?>(null, tab) {
         value = null
         value = withContext(Dispatchers.IO) {
-            runCatching<List<InfoItem>> { playlist?.let { Engine.playlist(it.url) } ?: Engine.channelTab(info, TABS[tab].second) }
+            runCatching { Engine.channelTab(info, TABS[tab].second) }
         }
     }
     val avatar = info.avatars.maxByOrNull { it.width }?.url
     val banner = info.banners.maxByOrNull { it.width }?.url
     val subscribers = if (info.subscriberCount >= 0) compact(info.subscriberCount) else "Hidden"
     val list = loaded?.getOrNull().orEmpty()
-    val grid = tab == 1 && playlist == null
+    val grid = tab == 1
 
     LazyVerticalGrid(
         GridCells.Fixed(3), Modifier.fillMaxSize(),
@@ -147,12 +146,11 @@ private fun ChannelPage(key: String, info: ChannelInfo, open: (String) -> Unit, 
                         Text(
                             label,
                             Modifier.weight(1f).background(if (tab == i) Color(0xFF505050) else Color.Transparent)
-                                .clickable { tab = i; playlist = null }.padding(vertical = 10.dp),
+                                .clickable { tab = i }.padding(vertical = 10.dp),
                             textAlign = TextAlign.Center, maxLines = 1, style = MaterialTheme.typography.labelLarge,
                         )
                     }
                 }
-                playlist?.let { TextButton(onClick = { playlist = null }) { Text("‹ ${it.name}") } }
                 val current = loaded
                 when {
                     current == null -> Text("Loading…", Modifier.padding(16.dp))
@@ -172,11 +170,10 @@ private fun ChannelPage(key: String, info: ChannelInfo, open: (String) -> Unit, 
                     contentScale = ContentScale.Crop,
                 )
                 item is StreamInfoItem -> Row_(item.name, item.textualUploadDate.orEmpty(), image) { open(item.url) }
-                item is PlaylistInfoItem -> Row_(item.name, "${item.streamCount} videos", image) { playlist = item }
+                item is PlaylistInfoItem -> Row_(item.name, "${item.streamCount} videos", image) { Queue.requested = PlaylistRef(item.url, item.name, false) }
             }
         }
     }
-    if (playlist != null) BackHandler { playlist = null }
     if (about) ModalBottomSheet(onDismissRequest = { about = false }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         androidx.compose.foundation.lazy.LazyColumn(Modifier.fillMaxWidth().fillMaxHeight(0.7f).padding(horizontal = 16.dp)) {
             item {

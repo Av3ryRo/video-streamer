@@ -65,10 +65,11 @@ object Engine {
 
     fun suggest(query: String): List<String> = ServiceList.YouTube.suggestionExtractor.suggestionList(query)
 
-    fun search(query: String): List<StreamInfoItem> {
-        val extractor = ServiceList.YouTube.getSearchExtractor(query)
-        extractor.fetchPage()
-        return extractor.initialPage.items.filterIsInstance<StreamInfoItem>()
+    /** One page of results and the next page's handle. [type] is "all", "videos", "channels" or "playlists". */
+    fun search(query: String, type: String, page: Page?): Pair<List<InfoItem>, Page?> {
+        val extractor = ServiceList.YouTube.getSearchExtractor(query, listOf(type), "")
+        val result = if (page == null) { extractor.fetchPage(); extractor.initialPage } else extractor.getPage(page)
+        return result.items to result.nextPage
     }
 
     fun video(url: String): StreamInfo = StreamInfo.getInfo(ServiceList.YouTube, url)

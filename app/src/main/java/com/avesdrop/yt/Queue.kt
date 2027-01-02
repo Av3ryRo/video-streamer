@@ -4,7 +4,10 @@ import android.content.Context
 import androidx.compose.runtime.*
 
 /** A queue entry. A non-null [list] marks a playlist that was played earlier. */
-data class Queued(val url: String, val title: String = "", val auto: Boolean = false, val list: List<Queued>? = null)
+data class Queued(val url: String, val title: String = "", val auto: Boolean = false, val list: PlaylistRef? = null)
+
+/** A local playlist (url is its name) or a YouTube one. */
+data class PlaylistRef(val url: String, val name: String, val local: Boolean)
 
 /** Lives until the app is fully closed. */
 object Queue {
@@ -13,6 +16,8 @@ object Queue {
     var moves by mutableIntStateOf(0); private set
     private var saved: Pair<List<Queued>, Int>? = null
     private var playlistAutoplay by mutableStateOf(true)
+    /** Set to show a playlist screen. */
+    var requested by mutableStateOf<PlaylistRef?>(null)
     val current get() = items.getOrNull(index)
     val inPlaylist get() = saved != null
 
@@ -27,9 +32,9 @@ object Queue {
     }
 
     /** Temporarily replaces the queue with a playlist's order. */
-    fun playlist(name: String, videos: List<Queued>, start: String) {
+    fun playlist(ref: PlaylistRef, videos: List<Queued>, start: String) {
         close()
-        val marker = Queued("", "Playlist: $name", list = videos)
+        val marker = Queued("", "Playlist: ${ref.name}", list = ref)
         val base = items.toMutableList().apply { add(index + 1, marker) }
         saved = base to index + 1
         items = videos

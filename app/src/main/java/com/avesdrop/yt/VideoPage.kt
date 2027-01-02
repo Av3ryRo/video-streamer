@@ -139,12 +139,7 @@ private fun Details(url: String, info: StreamInfo, related: List<StreamInfoItem>
                         .background(if (i == Queue.index) Color(0xFF505050) else Color.Transparent)
                         .clickable {
                             queue = false
-                            val videos = entry.list
-                            if (videos == null) Queue.jump(i)
-                            else videos.firstOrNull()?.let {
-                                Queue.playlist(entry.title.removePrefix("Playlist: "), videos, it.url)
-                                openVideo(it.url)
-                            }
+                            if (entry.list == null) Queue.jump(i) else Queue.requested = entry.list
                         }
                         .padding(16.dp),
                     maxLines = 2,
@@ -154,7 +149,7 @@ private fun Details(url: String, info: StreamInfo, related: List<StreamInfoItem>
     }
     if (saving) {
         var name by remember { mutableStateOf("") }
-        fun add(list: String) { library.put(list, url, info.name); saving = false }
+        fun add(list: String) { library.put(list, url, "${info.name}\t${info.uploaderName}\t${info.duration}"); saving = false }
         AlertDialog(
             onDismissRequest = { saving = false },
             title = { Text("Save to playlist") },

@@ -71,34 +71,9 @@ fun ChannelsScreen(open: (String, String) -> Unit) {
 }
 
 @Composable
-fun PlaylistsScreen(open: (String) -> Unit) {
+fun PlaylistsScreen() {
     val library = Library(LocalContext.current)
-    var list by remember { mutableStateOf<String?>(null) }
-    var version by remember { mutableIntStateOf(0) }
-    val current = list
-    val names = version.let { library.playlists() }
-    val videos = version.let { current?.let(library::videos).orEmpty() }
-    if (current == null) {
-        if (names.isEmpty()) Text("Save a video to create a playlist.", Modifier.padding(16.dp))
-        LazyColumn { items(names) { Row_(it, "${library.videos(it).size} videos", null) { list = it } } }
-    } else {
-        androidx.activity.compose.BackHandler { list = null }
-        var confirm by remember { mutableStateOf(false) }
-        Text(current, Modifier.padding(16.dp), style = MaterialTheme.typography.titleLarge)
-        TextButton(onClick = { if (confirm) { library.delete(current); list = null; version++ } else confirm = true }) {
-            Text(if (confirm) "Tap again to delete" else "Delete playlist")
-        }
-        LazyColumn {
-            items(videos.toList()) { (url, title) ->
-                ListItem(
-                    modifier = Modifier.clickable {
-                        Queue.playlist(current, videos.map { Queued(it.key, it.value) }, url)
-                        open(url)
-                    },
-                    headlineContent = { Text(title) },
-                    trailingContent = { TextButton(onClick = { library.remove(current, url); version++ }) { Text("Remove") } },
-                )
-            }
-        }
-    }
+    val names = library.playlists()
+    if (names.isEmpty()) Text("Save a video to create a playlist.", Modifier.padding(16.dp))
+    LazyColumn { items(names) { Row_(it, "${library.videos(it).size} videos", null) { Queue.requested = PlaylistRef(it, it, true) } } }
 }

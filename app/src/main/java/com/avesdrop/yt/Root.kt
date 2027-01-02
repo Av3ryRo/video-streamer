@@ -16,14 +16,18 @@ fun Root() {
     var channel by remember { mutableStateOf<Pair<String, String>?>(null) }
     var video by remember { mutableStateOf<String?>(null) }
     var mini by remember { mutableStateOf(false) }
+    var playlist by remember { mutableStateOf<PlaylistRef?>(null) }
     var removed by remember { mutableStateOf<String?>(null) }
     var viewer by remember { mutableStateOf<Triple<List<StreamInfoItem>, String, String>?>(null) }
-    val openChannel: (String, String) -> Unit = { url, name -> viewer = null; channel = url to name; if (!mini) video = null }
+    val openChannel: (String, String) -> Unit = { url, name -> playlist = null; viewer = null; channel = url to name; if (!mini) video = null }
     val open: (String) -> Unit = { Queue.open(it); video = it; mini = false }
+    LaunchedEffect(Queue.requested) {
+        Queue.requested?.let { playlist = it; if (video != null) mini = true; viewer = null; Queue.requested = null }
+    }
     // Previous, next and autoplay move the queue; the player follows it.
     LaunchedEffect(Queue.moves) { if (Queue.moves > 0) Queue.current?.let { video = it.url } }
     val miniShown = video != null && mini &&
-        (viewer == null && (channel != null || screen in listOf("Home", "Playlists", "Channels")))
+        (viewer == null && (channel != null || playlist != null || screen in listOf("Home", "Playlists", "Channels")))
     // The minimized player waits paused on Shorts and Settings.
     LaunchedEffect(mini, miniShown) { if (mini && !miniShown) PlaybackService.player?.pause() }
     val drawer = rememberDrawerState(DrawerValue.Closed)
@@ -38,7 +42,7 @@ fun Root() {
                     NavigationDrawerItem(
                         label = { Text(name) },
                         selected = screen == name,
-                        onClick = { screen = name; channel = null; removed = null; viewer = null; scope.launch { drawer.close() } },
+                        onClick = { screen = name; channel = null; removed = null; viewer = null; playlist = null; scope.launch { drawer.close() } },
                         modifier = Modifier.padding(8.dp),
                     )
                 }
@@ -52,10 +56,10 @@ fun Root() {
             } else Column(Modifier.fillMaxSize().safeDrawingPadding().padding(bottom = if (miniShown) 100.dp else 0.dp)) {
                 IconAction(R.drawable.ui_menu, "", menu)
                 when (screen) {
-                    "Playlists" -> PlaylistsScreen(open)
+                    "Playlists" -> PlaylistsScreen()
                     "Settings" -> SettingsScreen { removed = it }
                     "Channels" -> ChannelsScreen { url, name -> channel = url to name }
-                    else -> App(open)
+                    else -> App(open, openChannel)
                 }
             }
             if (screen != "Home") BackHandler { screen = "Home" }
@@ -69,6 +73,12 @@ fun Root() {
                 BackHandler { channel = null }
                 Surface(Modifier.fillMaxSize()) { Box(Modifier.padding(bottom = if (miniShown) 100.dp else 0.dp)) { ChannelScreen(url, name, menu, open) { items, title, start -> viewer = Triple(items, title, start) } } }
             }
+            playlist?.let { ref ->
+                BackHandler { playlist = null }
+                Surface(Modifier.fillMaxSize()) {
+                    Box(Modifier.padding(bottom = if (miniShown) 100.dp else 0.dp)) { PlaylistScreen(ref, { playlist = null }, open) }
+                }
+            }
             viewer?.let { (items, title, start) ->
                 BackHandler { viewer = null }
                 if (video == null || mini) Surface(Modifier.fillMaxSize()) {
@@ -78,7 +88,7 @@ fun Root() {
             video?.let { url ->
                 if (!mini) BackHandler {
                     mini = true
-                    if (channel == null && screen !in listOf("Home", "Playlists", "Channels")) { screen = "Home"; removed = null }
+                    if (channel == null && playlist == null && screen !in listOf("Home", "Playlists", "Channels")) { screen = "Home"; removed = null }
                 }
                 Surface(
                     if (!mini) Modifier.fillMaxSize()
@@ -87,7 +97,7 @@ fun Root() {
                     tonalElevation = 3.dp,
                 ) {
                     VideoScreen(url, mini, expand = { mini = false }, close = { Queue.close(); video = null; mini = false }, openVideo = open) { link, name ->
-                        viewer = null; channel = link to name; video = null
+                        playlist = null; viewer = null; channel = link to name; video = null
                     }
                 }
             }

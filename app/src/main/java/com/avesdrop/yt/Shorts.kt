@@ -431,6 +431,20 @@ private fun ShortPlayer(info: StreamInfo, active: Boolean, paused: Boolean, onWa
             update = { it.player = player },
             modifier = Modifier.fillMaxSize(),
         )
+        // Progress bar along the bottom of the video, just above the title; drag or tap to seek.
+        var progress by remember(info) { mutableFloatStateOf(0f) }
+        LaunchedEffect(player, active) {
+            while (active) {
+                if (player.duration > 0) progress = player.currentPosition.toFloat() / player.duration
+                delay(200)
+            }
+        }
+        Slider(
+            value = progress.coerceIn(0f, 1f),
+            onValueChange = { progress = it; if (player.duration > 0) player.seekTo((it * player.duration).toLong()) },
+            modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(20.dp),
+            colors = SliderDefaults.colors(thumbColor = Color.Red, activeTrackColor = Color.Red),
+        )
         if (failure.isNotEmpty() || options.isEmpty()) Text("Can't play this one $failure", Modifier.align(Alignment.Center))
     }
 }
