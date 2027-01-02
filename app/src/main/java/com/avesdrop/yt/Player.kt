@@ -14,6 +14,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.hls.HlsMediaSource
@@ -30,7 +31,7 @@ import org.schabi.newpipe.extractor.stream.StreamInfo
 /** Playable sources, best first. */
 fun sources(info: StreamInfo, maxSize: Int = 1080): List<Pair<String, MediaSource>> {
     val http = DefaultHttpDataSource.Factory().setUserAgent(USER_AGENT)
-    val progressive = ProgressiveMediaSource.Factory(http)
+    val progressive = ProgressiveMediaSource.Factory(DataSource.Factory { ChunkedDataSource(http.createDataSource()) })
     fun src(url: String) = progressive.createMediaSource(MediaItem.fromUri(url))
     fun Stream.direct() = isUrl && deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP
     val list = mutableListOf<Pair<String, MediaSource>>()
