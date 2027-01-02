@@ -20,6 +20,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
@@ -138,29 +139,30 @@ private fun Feed(store: Store, creators: List<String>, manage: () -> Unit) {
     if (list.isEmpty()) { Text("No Shorts to show", Modifier.padding(16.dp)); return }
 
     val pager = rememberPagerState { list.size }
-    VerticalPager(pager, Modifier.fillMaxSize()) { page ->
+    VerticalPager(pager, Modifier.fillMaxSize(), beyondViewportPageCount = 1) { page ->
         val item = list[page]
         Box(Modifier.fillMaxSize()) {
-            if (page == pager.settledPage) {
+            val active = page == pager.settledPage
+            AsyncImage(item.thumbnails.lastOrNull()?.url, null, Modifier.fillMaxSize())
+            // The next page gets a paused, buffering player so a swipe starts quickly.
+            if (active || page == pager.settledPage + 1) {
                 var attempt by remember { mutableIntStateOf(0) }
                 var result by remember { mutableStateOf<Result<StreamInfo>?>(null) }
-                LaunchedEffect(item.url, attempt) {
-                    result = stream(item.url).await()
-                    if (result?.isSuccess == true) {
+                LaunchedEffect(item.url, attempt) { result = stream(item.url).await() }
+                LaunchedEffect(active, result) {
+                    if (active && result?.isSuccess == true) {
                         store.markSeen(item.url)
-                        list.getOrNull(page + 1)?.let { stream(it.url) } // prefetch one ahead
+                        list.getOrNull(page + 2)?.let { stream(it.url) }
                     }
                 }
                 val info = result?.getOrNull()
-                if (info != null) ShortPlayer(info)
+                if (info != null) ShortPlayer(info, active)
                 else Column(Modifier.align(Alignment.Center).padding(16.dp)) {
                     Text(result?.exceptionOrNull()?.message ?: "Loading…")
                     if (result != null) Button(onClick = {
                         cache.remove(item.url); result = null; attempt++
                     }) { Text("Retry") }
                 }
-            } else {
-                AsyncImage(item.thumbnails.lastOrNull()?.url, null, Modifier.fillMaxSize())
             }
             Column(Modifier.align(Alignment.BottomStart).padding(16.dp)) {
                 Text(item.uploaderName.orEmpty(), style = MaterialTheme.typography.labelLarge)
@@ -171,15 +173,25 @@ private fun Feed(store: Store, creators: List<String>, manage: () -> Unit) {
 }
 
 @Composable
-private fun ShortPlayer(info: StreamInfo) {
+private fun ShortPlayer(info: StreamInfo, active: Boolean) {
+    val started = remember(info) { System.currentTimeMillis() }
+    var timing by remember(info) { mutableStateOf("") }
     val context = LocalContext.current
-    val options = remember(info) { sources(info) }
+    val options = remember(info) { sources(info, maxSize = 720) }
     var index by remember(info) { mutableIntStateOf(0) }
     var failure by remember(info) { mutableStateOf("") }
-    val player = remember(info) { ExoPlayer.Builder(context).build().apply { repeatMode = Player.REPEAT_MODE_ONE } }
+    val player = remember(info) {
+        ExoPlayer.Builder(context)
+            .setLoadControl(DefaultLoadControl.Builder().setBufferDurationsMs(15_000, 30_000, 500, 1_000).build())
+            .build().apply { repeatMode = Player.REPEAT_MODE_ONE }
+    }
 
     DisposableEffect(player) {
         player.addListener(object : Player.Listener {
+            override fun onRenderedFirstFrame() {
+                if (timing.isEmpty()) timing = "${options[index].first}, picture after ${System.currentTimeMillis() - started} ms"
+            }
+
             override fun onPlayerError(error: PlaybackException) {
                 if (index < options.lastIndex) index++ else failure = error.errorCodeName
             }
@@ -187,17 +199,22 @@ private fun ShortPlayer(info: StreamInfo) {
         onDispose { player.release() }
     }
     LaunchedEffect(player, index) {
-        options.getOrNull(index)?.let { player.setMediaSource(it.second); player.prepare(); player.play() }
+        options.getOrNull(index)?.let { player.setMediaSource(it.second); player.prepare() }
     }
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) { player.pause() }
-    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { player.play() }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { if (active) player.play() }
+    LaunchedEffect(player, active) {
+        player.playWhenReady = active
+        if (!active) player.seekTo(0)
+    }
 
     Box(Modifier.fillMaxSize().clickable { player.playWhenReady = !player.playWhenReady }) {
         AndroidView(
-            factory = { PlayerView(it).apply { useController = false; keepScreenOn = true; isClickable = false } },
+            factory = { PlayerView(it).apply { useController = false; setShutterBackgroundColor(android.graphics.Color.TRANSPARENT); keepScreenOn = true; isClickable = false } },
             update = { it.player = player },
             modifier = Modifier.fillMaxSize(),
         )
+        Text(timing, Modifier.align(Alignment.TopEnd).padding(8.dp), style = MaterialTheme.typography.labelSmall)
         if (failure.isNotEmpty() || options.isEmpty()) Text("Can't play this one $failure", Modifier.align(Alignment.Center))
     }
 }

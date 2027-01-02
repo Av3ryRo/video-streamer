@@ -27,7 +27,7 @@ import org.schabi.newpipe.extractor.stream.Stream
 import org.schabi.newpipe.extractor.stream.StreamInfo
 
 /** Playable sources, best first. */
-fun sources(info: StreamInfo): List<Pair<String, MediaSource>> {
+fun sources(info: StreamInfo, maxSize: Int = 1080): List<Pair<String, MediaSource>> {
     val http = DefaultHttpDataSource.Factory().setUserAgent(USER_AGENT)
     val progressive = ProgressiveMediaSource.Factory(http)
     fun src(url: String) = progressive.createMediaSource(MediaItem.fromUri(url))
@@ -35,7 +35,7 @@ fun sources(info: StreamInfo): List<Pair<String, MediaSource>> {
     val list = mutableListOf<Pair<String, MediaSource>>()
 
     val video = info.videoOnlyStreams
-        .filter { it.direct() && it.format == MediaFormat.MPEG_4 && minOf(it.width, it.height) <= 1080 }
+        .filter { it.direct() && it.format == MediaFormat.MPEG_4 && minOf(it.width, it.height) <= maxSize && it.codec.orEmpty().startsWith("avc1") }
         .maxByOrNull { it.height }
     val audio = info.audioStreams
         .filter { it.direct() && it.format == MediaFormat.M4A }
