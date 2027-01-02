@@ -2,7 +2,11 @@
 
 package com.avesdrop.yt
 
+import android.app.Activity
 import android.content.Context
+import android.view.WindowInsetsController
+import androidx.compose.foundation.background
+import androidx.compose.ui.graphics.Color
 import android.view.LayoutInflater
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -101,18 +105,21 @@ private fun mix(perCreator: Map<String, List<StreamInfoItem>>, store: Store): Li
 }
 
 @Composable
-fun ShortsScreen() {
+fun ShortsScreen(menu: () -> Unit) {
     val context = LocalContext.current
     val store = remember { Store(context) }
     var creators by remember { mutableStateOf(store.creators()) }
     var managing by remember { mutableStateOf(creators.isEmpty()) }
     if (managing) {
-        Creators(creators, onDone = { managing = false }) { url, name ->
-            if (name == null) store.remove(url) else store.add(url, name)
-            creators = store.creators()
+        Column(Modifier.safeDrawingPadding()) {
+            TextButton(onClick = menu) { Text("☰") }
+            Creators(creators, onDone = { managing = false }) { url, name ->
+                if (name == null) store.remove(url) else store.add(url, name)
+                creators = store.creators()
+            }
         }
     } else {
-        Feed(store, creators.keys.toList()) { managing = true }
+        Feed(store, creators.keys.toList(), menu) { managing = true }
     }
 }
 
@@ -163,10 +170,25 @@ private fun Creators(creators: Map<String, String>, onDone: () -> Unit, change: 
 }
 
 @Composable
-private fun Feed(store: Store, creators: List<String>, manage: () -> Unit) {
+private fun Feed(store: Store, creators: List<String>, menu: () -> Unit, manage: () -> Unit) {
     var feed by remember { mutableStateOf<List<Short_>?>(null) }
     var failed by remember { mutableIntStateOf(0) }
     var reload by remember { mutableIntStateOf(0) }
+    var paused by remember { mutableStateOf(false) }
+    val window = (LocalContext.current as Activity).window
+    DisposableEffect(Unit) {
+        val bars = window.insetsController
+        bars?.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        bars?.hide(android.view.WindowInsets.Type.systemBars())
+        onDispose { bars?.show(android.view.WindowInsets.Type.systemBars()) }
+    }
+    @Composable
+    fun Controls() = Row(Modifier.safeDrawingPadding(), verticalAlignment = Alignment.CenterVertically) {
+        TextButton(onClick = menu) { Text("☰") }
+        TextButton(onClick = manage) { Text("Creators") }
+        TextButton(onClick = { paused = false; reload++ }) { Text("Refresh") }
+        if (failed > 0) Text("$failed failed")
+    }
     val scope = rememberCoroutineScope()
     val cache = remember { mutableMapOf<String, Deferred<Result<StreamInfo>>>() }
     fun stream(url: String) = cache.getOrPut(url) { scope.async(Dispatchers.IO) { runCatching { Engine.video(url) } } }
@@ -180,20 +202,16 @@ private fun Feed(store: Store, creators: List<String>, manage: () -> Unit) {
         feed = mix(results.mapNotNull { it.getOrNull() }.toMap(), store)
     }
 
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        TextButton(onClick = manage) { Text("Creators") }
-        TextButton(onClick = { reload++ }) { Text("Refresh") }
-        if (failed > 0) Text("$failed creator(s) failed to load")
-    }
     val list = feed
-    if (list == null) { Text("Loading…", Modifier.padding(16.dp)); return }
-    if (list.isEmpty()) { Text("No Shorts to show", Modifier.padding(16.dp)); return }
+    if (list == null) { Column { Controls(); Text("Loading…", Modifier.padding(16.dp)) }; return }
+    if (list.isEmpty()) { Column { Controls(); Text("No Shorts to show", Modifier.padding(16.dp)) }; return }
 
     val pager = rememberPagerState { list.size }
+    LaunchedEffect(pager.settledPage) { paused = false }
     VerticalPager(pager, Modifier.fillMaxSize(), beyondViewportPageCount = 1) { page ->
         val (creator, item) = list[page]
         var vote by remember(item.url) { mutableStateOf("") }
-        Box(Modifier.fillMaxSize()) {
+        Box(Modifier.fillMaxSize().background(Color.Black).clickable { paused = !paused }) {
             val active = page == pager.settledPage
             AsyncImage(item.thumbnails.lastOrNull()?.url, null, Modifier.fillMaxSize())
             // The next page gets a paused, buffering player so a swipe starts quickly.
@@ -207,7 +225,7 @@ private fun Feed(store: Store, creators: List<String>, manage: () -> Unit) {
                     }
                 }
                 val info = result?.getOrNull()
-                if (info != null) ShortPlayer(info, active) { store.watched(creator, item.url, it, info.duration) }
+                if (info != null) ShortPlayer(info, active, paused) { store.watched(creator, item.url, it, info.duration) }
                 else Column(Modifier.align(Alignment.Center).padding(16.dp)) {
                     Text(result?.exceptionOrNull()?.message ?: "Loading…")
                     if (result != null) Button(onClick = {
@@ -215,7 +233,7 @@ private fun Feed(store: Store, creators: List<String>, manage: () -> Unit) {
                     }) { Text("Retry") }
                 }
             }
-            if (active) Column(Modifier.align(Alignment.CenterEnd), horizontalAlignment = Alignment.End) {
+            if (active && paused) Column(Modifier.align(Alignment.CenterEnd), horizontalAlignment = Alignment.End) {
                 listOf("More like this" to 1.5f, "Less like this" to -1.5f).forEach { (label, delta) ->
                     FilledTonalButton(
                         onClick = { vote = label; store.adjust(creator, delta) },
@@ -228,12 +246,13 @@ private fun Feed(store: Store, creators: List<String>, manage: () -> Unit) {
                 Text(item.uploaderName.orEmpty().ifBlank { store.creators()[creator].orEmpty() }, style = MaterialTheme.typography.labelLarge)
                 Text(item.name, maxLines = 2)
             }
+            if (active && paused) Controls()
         }
     }
 }
 
 @Composable
-private fun ShortPlayer(info: StreamInfo, active: Boolean, onWatched: (Long) -> Unit) {
+private fun ShortPlayer(info: StreamInfo, active: Boolean, paused: Boolean, onWatched: (Long) -> Unit) {
     val report by rememberUpdatedState(onWatched)
     var frozen by remember(info) { mutableLongStateOf(0L) }
     var dropped by remember(info) { mutableIntStateOf(0) }
@@ -295,13 +314,13 @@ private fun ShortPlayer(info: StreamInfo, active: Boolean, onWatched: (Long) -> 
         options.getOrNull(index)?.let { player.setMediaSource(it.second); player.prepare() }
     }
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) { player.pause() }
-    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { if (active) player.play() }
-    LaunchedEffect(player, active) {
-        player.playWhenReady = active
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { if (active && !paused) player.play() }
+    LaunchedEffect(player, active, paused) {
+        player.playWhenReady = active && !paused
         if (!active) player.seekTo(0)
     }
 
-    Box(Modifier.fillMaxSize().clickable { player.playWhenReady = !player.playWhenReady }) {
+    Box(Modifier.fillMaxSize()) {
         AndroidView(
             // Inflated from XML because only XML can select a TextureView.
             factory = {
@@ -311,7 +330,7 @@ private fun ShortPlayer(info: StreamInfo, active: Boolean, onWatched: (Long) -> 
             update = { it.player = player },
             modifier = Modifier.fillMaxSize(),
         )
-        Text("$timing, frozen ${frozen / 1000.0}s, dropped $dropped", Modifier.align(Alignment.TopEnd).padding(8.dp), style = MaterialTheme.typography.labelSmall)
+        if (paused) Text("$timing, frozen ${frozen / 1000.0}s, dropped $dropped", Modifier.align(Alignment.TopEnd).safeDrawingPadding().padding(top = 56.dp, end = 8.dp), style = MaterialTheme.typography.labelSmall)
         if (failure.isNotEmpty() || options.isEmpty()) Text("Can't play this one $failure", Modifier.align(Alignment.Center))
     }
 }

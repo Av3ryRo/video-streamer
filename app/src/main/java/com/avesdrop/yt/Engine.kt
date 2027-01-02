@@ -5,6 +5,8 @@ import org.schabi.newpipe.extractor.channel.ChannelInfoItem
 import org.schabi.newpipe.extractor.channel.tabs.ChannelTabInfo
 import org.schabi.newpipe.extractor.channel.tabs.ChannelTabs
 import okhttp3.OkHttpClient
+import org.schabi.newpipe.extractor.comments.CommentsInfo
+import org.schabi.newpipe.extractor.comments.CommentsInfoItem
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.schabi.newpipe.extractor.NewPipe
 import org.schabi.newpipe.extractor.ServiceList
@@ -70,8 +72,12 @@ fun Engine.searchChannels(query: String): List<ChannelInfoItem> {
 }
 
 /** First page of a channel's Shorts tab; empty when it has none. */
-fun Engine.shorts(channelUrl: String): List<StreamInfoItem> {
+fun Engine.shorts(channelUrl: String) = tab(channelUrl, ChannelTabs.SHORTS)
+fun Engine.uploads(channelUrl: String) = tab(channelUrl, ChannelTabs.VIDEOS)
+fun Engine.comments(url: String): List<CommentsInfoItem> = CommentsInfo.getInfo(ServiceList.YouTube, url).relatedItems
+
+private fun tab(channelUrl: String, filter: String): List<StreamInfoItem> {
     val tab = ChannelInfo.getInfo(ServiceList.YouTube, channelUrl).tabs
-        .firstOrNull { ChannelTabs.SHORTS in it.contentFilters } ?: return emptyList()
+        .firstOrNull { filter in it.contentFilters } ?: return emptyList()
     return ChannelTabInfo.getInfo(ServiceList.YouTube, tab).relatedItems.filterIsInstance<StreamInfoItem>()
 }

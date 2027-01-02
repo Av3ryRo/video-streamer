@@ -41,12 +41,11 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-fun App() {
+fun App(open: (String) -> Unit) {
     var query by remember { mutableStateOf("") }
     var focused by remember { mutableStateOf(false) }
     var suggestions by remember { mutableStateOf(emptyList<String>()) }
     var results by remember { mutableStateOf(emptyList<StreamInfoItem>()) }
-    var video by remember { mutableStateOf<StreamInfo?>(null) }
     var status by remember { mutableStateOf("") }
     var retry by remember { mutableStateOf<(() -> Unit)?>(null) }
     var job by remember { mutableStateOf<Job?>(null) }
@@ -92,21 +91,13 @@ fun App() {
     }
 
     val atHome = !focused && results.isEmpty() && status.isEmpty()
-    BackHandler(video != null || !atHome) {
+    BackHandler(!atHome) {
         job?.cancel()
         status = ""
-        if (video != null) video = null
-        else { focus.clearFocus(); results = emptyList(); query = "" }
+        focus.clearFocus(); results = emptyList(); query = ""
     }
 
     Column(Modifier.fillMaxSize()) {
-        val current = video
-        if (current != null) {
-            VideoPlayer(current)
-            Text(current.name, Modifier.padding(16.dp), style = MaterialTheme.typography.titleMedium)
-            Text(current.uploaderName, Modifier.padding(horizontal = 16.dp))
-            return@Column
-        }
         // A weighted spacer keeps the same text field alive while it moves to the top.
         if (atHome) Spacer(Modifier.weight(0.6f))
         OutlinedTextField(
@@ -132,7 +123,7 @@ fun App() {
                 }
             } else {
                 items(results) { item ->
-                    Column(Modifier.clickable { load({ Engine.video(item.url) }) { video = it } }.padding(bottom = 16.dp)) {
+                    Column(Modifier.clickable { open(item.url) }.padding(bottom = 16.dp)) {
                         AsyncImage(item.thumbnails.lastOrNull()?.url, null, Modifier.fillMaxWidth().aspectRatio(16f / 9f))
                         Text(item.name, Modifier.padding(horizontal = 16.dp), maxLines = 2, overflow = TextOverflow.Ellipsis)
                         Text(item.uploaderName.orEmpty(), Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodySmall)

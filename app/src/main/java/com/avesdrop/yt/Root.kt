@@ -10,31 +10,52 @@ import kotlinx.coroutines.launch
 
 @Composable
 fun Root() {
-    var shorts by remember { mutableStateOf(false) }
+    var screen by remember { mutableStateOf("Home") }
+    var channel by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var video by remember { mutableStateOf<String?>(null) }
     val drawer = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
+    val menu: () -> Unit = { scope.launch { drawer.open() } }
     ModalNavigationDrawer(
         drawerState = drawer,
         gesturesEnabled = drawer.isOpen,
         drawerContent = {
             ModalDrawerSheet {
-                listOf("Home" to false, "Shorts" to true).forEach { (label, target) ->
+                listOf("Home", "Shorts", "Playlists", "Channels").forEach { name ->
                     NavigationDrawerItem(
-                        label = { Text(label) },
-                        selected = shorts == target,
-                        onClick = { shorts = target; scope.launch { drawer.close() } },
+                        label = { Text(name) },
+                        selected = screen == name,
+                        onClick = { screen = name; scope.launch { drawer.close() } },
                         modifier = Modifier.padding(8.dp),
                     )
                 }
             }
         },
     ) {
-        Column(Modifier.fillMaxSize().safeDrawingPadding()) {
-            TextButton(onClick = { scope.launch { drawer.open() } }) { Text("☰", style = MaterialTheme.typography.titleLarge) }
-            if (shorts) ShortsScreen() else App()
+        Box(Modifier.fillMaxSize()) {
+            if (screen == "Shorts") {
+                // Not composed under another page, so nothing keeps playing behind it.
+                if (channel == null && video == null) ShortsScreen(menu)
+            } else Column(Modifier.fillMaxSize().safeDrawingPadding()) {
+                TextButton(onClick = menu) { Text("☰", style = MaterialTheme.typography.titleLarge) }
+                when (screen) {
+                    "Playlists" -> PlaylistsScreen { video = it }
+                    "Channels" -> ChannelsScreen { url, name -> channel = url to name }
+                    else -> App { video = it }
+                }
+            }
+            if (screen != "Home") BackHandler { screen = "Home" }
+            channel?.let { (url, name) ->
+                BackHandler { channel = null }
+                Surface(Modifier.fillMaxSize()) { ChannelScreen(url, name) { video = it } }
+            }
+            video?.let { url ->
+                BackHandler { video = null }
+                Surface(Modifier.fillMaxSize()) {
+                    VideoScreen(url, openVideo = { video = it }) { link, name -> channel = link to name; video = null }
+                }
+            }
+            BackHandler(drawer.isOpen) { scope.launch { drawer.close() } }
         }
-        // Declared after the screens so that Back closes an open drawer first.
-        BackHandler(drawer.isOpen) { scope.launch { drawer.close() } }
     }
-    if (shorts) BackHandler(!drawer.isOpen) { shorts = false }
 }
