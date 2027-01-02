@@ -139,24 +139,25 @@ private fun Feed(store: Store, creators: List<String>, manage: () -> Unit) {
     if (list.isEmpty()) { Text("No Shorts to show", Modifier.padding(16.dp)); return }
 
     val pager = rememberPagerState { list.size }
+    var readyPage by remember { mutableIntStateOf(-1) }
     VerticalPager(pager, Modifier.fillMaxSize(), beyondViewportPageCount = 1) { page ->
         val item = list[page]
         Box(Modifier.fillMaxSize()) {
             val active = page == pager.settledPage
             AsyncImage(item.thumbnails.lastOrNull()?.url, null, Modifier.fillMaxSize())
             // The next page gets a paused, buffering player so a swipe starts quickly.
-            if (active || page == pager.settledPage + 1) {
+            if (active || (page == pager.settledPage + 1 && readyPage == pager.settledPage)) {
                 var attempt by remember { mutableIntStateOf(0) }
                 var result by remember { mutableStateOf<Result<StreamInfo>?>(null) }
                 LaunchedEffect(item.url, attempt) { result = stream(item.url).await() }
                 LaunchedEffect(active, result) {
                     if (active && result?.isSuccess == true) {
                         store.markSeen(item.url)
-                        list.getOrNull(page + 2)?.let { stream(it.url) }
+                        list.getOrNull(page + 1)?.let { stream(it.url) }
                     }
                 }
                 val info = result?.getOrNull()
-                if (info != null) ShortPlayer(info, active)
+                if (info != null) ShortPlayer(info, active) { readyPage = page }
                 else Column(Modifier.align(Alignment.Center).padding(16.dp)) {
                     Text(result?.exceptionOrNull()?.message ?: "Loading…")
                     if (result != null) Button(onClick = {
@@ -173,7 +174,8 @@ private fun Feed(store: Store, creators: List<String>, manage: () -> Unit) {
 }
 
 @Composable
-private fun ShortPlayer(info: StreamInfo, active: Boolean) {
+private fun ShortPlayer(info: StreamInfo, active: Boolean, onReady: () -> Unit) {
+    var stalls by remember(info) { mutableIntStateOf(0) }
     val started = remember(info) { System.currentTimeMillis() }
     var timing by remember(info) { mutableStateOf("") }
     val context = LocalContext.current
@@ -182,12 +184,17 @@ private fun ShortPlayer(info: StreamInfo, active: Boolean) {
     var failure by remember(info) { mutableStateOf("") }
     val player = remember(info) {
         ExoPlayer.Builder(context)
-            .setLoadControl(DefaultLoadControl.Builder().setBufferDurationsMs(15_000, 30_000, 500, 1_000).build())
+            .setLoadControl(DefaultLoadControl.Builder().setBufferDurationsMs(60_000, 120_000, 500, 2_000).build())
             .build().apply { repeatMode = Player.REPEAT_MODE_ONE }
     }
 
     DisposableEffect(player) {
         player.addListener(object : Player.Listener {
+            override fun onPlaybackStateChanged(state: Int) {
+                if (state == Player.STATE_BUFFERING && timing.isNotEmpty() && player.playWhenReady) stalls++
+                if (state == Player.STATE_READY) onReady()
+            }
+
             override fun onRenderedFirstFrame() {
                 if (timing.isEmpty()) timing = "${options[index].first}, picture after ${System.currentTimeMillis() - started} ms"
             }
@@ -205,6 +212,7 @@ private fun ShortPlayer(info: StreamInfo, active: Boolean) {
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { if (active) player.play() }
     LaunchedEffect(player, active) {
         player.playWhenReady = active
+        if (active && player.playbackState == Player.STATE_READY) onReady()
         if (!active) player.seekTo(0)
     }
 
@@ -214,7 +222,7 @@ private fun ShortPlayer(info: StreamInfo, active: Boolean) {
             update = { it.player = player },
             modifier = Modifier.fillMaxSize(),
         )
-        Text(timing, Modifier.align(Alignment.TopEnd).padding(8.dp), style = MaterialTheme.typography.labelSmall)
+        Text("$timing, stalls: $stalls", Modifier.align(Alignment.TopEnd).padding(8.dp), style = MaterialTheme.typography.labelSmall)
         if (failure.isNotEmpty() || options.isEmpty()) Text("Can't play this one $failure", Modifier.align(Alignment.Center))
     }
 }

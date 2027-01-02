@@ -22,6 +22,7 @@ import androidx.media3.exoplayer.source.MergingMediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.ui.PlayerView
 import org.schabi.newpipe.extractor.MediaFormat
+import org.schabi.newpipe.extractor.stream.AudioTrackType
 import org.schabi.newpipe.extractor.stream.DeliveryMethod
 import org.schabi.newpipe.extractor.stream.Stream
 import org.schabi.newpipe.extractor.stream.StreamInfo
@@ -39,7 +40,13 @@ fun sources(info: StreamInfo, maxSize: Int = 1080): List<Pair<String, MediaSourc
         .maxByOrNull { it.height }
     val audio = info.audioStreams
         .filter { it.direct() && it.format == MediaFormat.M4A }
-        .maxByOrNull { it.averageBitrate }
+        // Original voice first; auto-dubbed and descriptive tracks only if nothing else exists.
+        .maxWithOrNull(
+            compareBy(
+                { when (it.audioTrackType) { AudioTrackType.ORIGINAL -> 2; null -> 1; else -> 0 } },
+                { it.averageBitrate },
+            )
+        )
     if (video != null && audio != null) {
         list += "${video.height}p" to MergingMediaSource(src(video.content), src(audio.content))
     }
