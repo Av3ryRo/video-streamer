@@ -204,7 +204,7 @@ private fun Creators(creators: Map<String, String>, onDone: () -> Unit, change: 
 
 private class Entry(val url: String, val creator: String, val title: String, val channel: String, val thumbnail: String?)
 
-private fun compact(n: Long) = when {
+fun compact(n: Long) = when {
     n < 0 -> "–"
     n >= 1_000_000 -> "%.1fM".format(n / 1e6)
     n >= 1_000 -> "%.1fk".format(n / 1e3)

@@ -19,7 +19,9 @@ fun Root() {
     var removed by remember { mutableStateOf<String?>(null) }
     var viewer by remember { mutableStateOf<Triple<List<StreamInfoItem>, String, String>?>(null) }
     val openChannel: (String, String) -> Unit = { url, name -> viewer = null; channel = url to name; if (!mini) video = null }
-    val open: (String) -> Unit = { video = it; mini = false }
+    val open: (String) -> Unit = { Queue.open(it); video = it; mini = false }
+    // Previous, next and autoplay move the queue; the player follows it.
+    LaunchedEffect(Queue.moves) { if (Queue.moves > 0) Queue.current?.let { video = it.url } }
     val miniShown = video != null && mini &&
         (viewer == null && (channel != null || screen in listOf("Home", "Playlists", "Channels")))
     // The minimized player waits paused on Shorts and Settings.
@@ -84,7 +86,7 @@ fun Root() {
                     else Modifier.size(0.dp),
                     tonalElevation = 3.dp,
                 ) {
-                    VideoScreen(url, mini, expand = { mini = false }, close = { video = null; mini = false }, openVideo = open) { link, name ->
+                    VideoScreen(url, mini, expand = { mini = false }, close = { Queue.close(); video = null; mini = false }, openVideo = open) { link, name ->
                         viewer = null; channel = link to name; video = null
                     }
                 }

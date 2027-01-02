@@ -72,6 +72,22 @@ private fun restore(context: Context, uri: Uri) {
 fun SettingsScreen(watchRemoved: (String) -> Unit) {
     val context = LocalContext.current
     var listing by remember { mutableStateOf(false) }
+    var hiding by remember { mutableStateOf(false) }
+    var version by remember { mutableIntStateOf(0) }
+    if (hiding) {
+        androidx.activity.compose.BackHandler { hiding = false }
+        val items = version.let { Library(context).hidden().toList() }
+        Text(if (items.isEmpty()) "No hidden videos" else "Tap a video to unhide it", Modifier.padding(16.dp))
+        androidx.compose.foundation.lazy.LazyColumn {
+            items(items.size) { i ->
+                ListItem(
+                    modifier = Modifier.clickable { Library(context).setHidden(items[i].first, null); version++ },
+                    headlineContent = { Text(items[i].second) },
+                )
+            }
+        }
+        return
+    }
     if (listing) {
         androidx.activity.compose.BackHandler { listing = false }
         val items = removedShorts(context).toList()
@@ -103,6 +119,7 @@ fun SettingsScreen(watchRemoved: (String) -> Unit) {
             Text("Favor popular creators in search", Modifier.weight(1f))
             Switch(popular, { popular = it; context.prefs("settings").edit().putBoolean("popular", it).apply() })
         }
+        TextButton(onClick = { hiding = true }) { Text("Hidden videos") }
         TextButton(onClick = { listing = true }) { Text("Removed Shorts") }
         Button(onClick = { save.launch("yt-backup-${java.time.LocalDate.now()}.json") }) { Text("Back up") }
         OutlinedButton(onClick = { load.launch(arrayOf("*/*")) }) { Text("Restore") }

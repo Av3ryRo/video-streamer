@@ -30,7 +30,7 @@ import org.schabi.newpipe.extractor.stream.StreamInfo
 
 private val blue = TextLinkStyles(SpanStyle(color = Color(0xFF3EA6FF)))
 
-private fun linked(description: Description): AnnotatedString {
+fun linked(description: Description): AnnotatedString {
     val raw = description.content()
     if ("${description.type()}" == "HTML") return AnnotatedString.fromHtml(raw, linkStyles = blue)
     return buildAnnotatedString {

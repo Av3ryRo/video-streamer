@@ -89,7 +89,7 @@ private fun ChannelPage(key: String, info: ChannelInfo, open: (String) -> Unit, 
     }
     val avatar = info.avatars.maxByOrNull { it.width }?.url
     val banner = info.banners.maxByOrNull { it.width }?.url
-    val subscribers = if (info.subscriberCount >= 0) "%,d".format(info.subscriberCount) else "Hidden"
+    val subscribers = if (info.subscriberCount >= 0) compact(info.subscriberCount) else "Hidden"
     val list = loaded?.getOrNull().orEmpty()
     val grid = tab == 1 && playlist == null
 
@@ -181,7 +181,10 @@ private fun ChannelPage(key: String, info: ChannelInfo, open: (String) -> Unit, 
         androidx.compose.foundation.lazy.LazyColumn(Modifier.fillMaxWidth().fillMaxHeight(0.7f).padding(horizontal = 16.dp)) {
             item {
                 Text("About", style = MaterialTheme.typography.titleLarge)
-                Text(info.description.orEmpty(), Modifier.padding(vertical = 12.dp))
+                Text(
+                    linked(org.schabi.newpipe.extractor.stream.Description(info.description.orEmpty(), org.schabi.newpipe.extractor.stream.Description.Type.PLAIN_TEXT)),
+                    Modifier.padding(vertical = 12.dp),
+                )
                 Text("Subscribers: $subscribers")
                 Text("Verified: ${if (info.isVerified) "yes" else "no"}")
                 handle?.let { Text("Handle: $it") }

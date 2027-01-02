@@ -31,6 +31,9 @@ class Library(context: Context) {
         put(list, (optJSONObject(list) ?: JSONObject()).put(url, title))
     })
     fun remove(list: String, url: String) = save("playlists", load("playlists").apply { optJSONObject(list)?.remove(url) })
+    fun hidden(): Map<String, String> = load("hidden").let { j -> j.keys().asSequence().associateWith { j.getString(it) } }
+    fun setHidden(url: String, title: String?) =
+        save("hidden", load("hidden").apply { if (title == null) remove(url) else put(url, title) })
     fun delete(list: String) = save("playlists", load("playlists").apply { remove(list) })
 }
 
@@ -57,73 +60,6 @@ fun Row_(title: String, sub: String, image: String?, open: () -> Unit) {
         if (image != null) AsyncImage(image, null, Modifier.fillMaxWidth().aspectRatio(16f / 9f))
         Text(title, Modifier.padding(horizontal = 16.dp), maxLines = 2)
         Text(sub, Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodySmall)
-    }
-}
-
-@Composable
-fun VideoScreen(url: String, mini: Boolean, expand: () -> Unit, close: () -> Unit, openVideo: (String) -> Unit, openChannel: (String, String) -> Unit) {
-    var sheet by remember(url) { mutableStateOf<String?>(null) }
-    val context = LocalContext.current
-    val library = Library(context)
-    var version by remember { mutableIntStateOf(0) }
-    var saving by remember { mutableStateOf(false) }
-    var expanded by remember(url) { mutableStateOf(false) }
-    Column(if (mini) Modifier.fillMaxWidth() else Modifier.fillMaxSize().safeDrawingPadding()) {
-        if (mini) TextButton(onClick = close, Modifier.align(androidx.compose.ui.Alignment.End).height(28.dp)) { Text("✕ Close") }
-        Loaded(url, { Engine.video(url) }) { info ->
-            VideoPlayer(info, mini, expand)
-            val added = version.let { info.uploaderUrl in library.channels() }
-            sheet?.let { InfoSheet(info, it, openVideo, openChannel) { sheet = null } }
-            if (!mini) LazyColumn(Modifier.fillMaxSize()) {
-                item {
-                    Column(Modifier.padding(16.dp)) {
-                        Text(info.name, Modifier.clickable { sheet = "Description" }, style = MaterialTheme.typography.titleMedium)
-                        Text("%,d views".format(info.viewCount))
-                        TextButton(onClick = { openChannel(info.uploaderUrl, info.uploaderName) }) { Text(info.uploaderName) }
-                        Row {
-                            Button(onClick = { library.toggleChannel(info.uploaderUrl, info.uploaderName); version++ }) {
-                                Text(if (added) "✓ In Channels" else "Add to Channels")
-                            }
-                            Spacer(Modifier.width(8.dp))
-                            OutlinedButton(onClick = { saving = true }) { Text("Save") }
-                        }
-                        Row {
-                            if (info.likeCount >= 0) IconAction(R.drawable.ui_like, "%,d".format(info.likeCount)) {}
-                            IconAction(R.drawable.ui_comment, "Comments") { sheet = "Comments" }
-                            IconAction(R.drawable.ui_share, "Share") { share(context, url) }
-                            Box {
-                                var more by remember { mutableStateOf(false) }
-                                IconAction(R.drawable.ui_more, "More") { more = true }
-                                DropdownMenu(more, onDismissRequest = { more = false }) {
-                                    listOf("Description" to "Description", "Information" to "Info").forEach { (label, kind) ->
-                                        DropdownMenuItem(text = { Text(label) }, onClick = { more = false; sheet = kind })
-                                    }
-                                }
-                            }
-                        }
-                        Text("Related", Modifier.padding(top = 16.dp), style = MaterialTheme.typography.titleMedium)
-                    }
-                }
-                items(info.relatedItems.filterIsInstance<org.schabi.newpipe.extractor.stream.StreamInfoItem>()) {
-                    Row_(it.name, it.uploaderName.orEmpty(), it.thumbnails.lastOrNull()?.url) { openVideo(it.url) }
-                }
-            }
-            if (saving) {
-                var name by remember { mutableStateOf("") }
-                fun add(list: String) { library.put(list, url, info.name); saving = false }
-                AlertDialog(
-                    onDismissRequest = { saving = false },
-                    title = { Text("Save to playlist") },
-                    text = {
-                        Column {
-                            library.playlists().forEach { TextButton(onClick = { add(it) }) { Text(it) } }
-                            OutlinedTextField(name, { name = it }, placeholder = { Text("New playlist") }, singleLine = true)
-                        }
-                    },
-                    confirmButton = { TextButton(onClick = { if (name.isNotBlank()) add(name.trim()) }) { Text("Create") } },
-                )
-            }
-        }
     }
 }
 
@@ -155,7 +91,10 @@ fun PlaylistsScreen(open: (String) -> Unit) {
         LazyColumn {
             items(videos.toList()) { (url, title) ->
                 ListItem(
-                    modifier = Modifier.clickable { open(url) },
+                    modifier = Modifier.clickable {
+                        Queue.playlist(current, videos.map { Queued(it.key, it.value) }, url)
+                        open(url)
+                    },
                     headlineContent = { Text(title) },
                     trailingContent = { TextButton(onClick = { library.remove(current, url); version++ }) { Text("Remove") } },
                 )
