@@ -3,6 +3,15 @@
 package com.avesdrop.yt
 
 import android.app.Activity
+import android.app.PictureInPictureParams
+import android.content.Intent
+import android.util.Rational
+import androidx.activity.ComponentActivity
+import androidx.core.app.PictureInPictureModeChangedInfo
+import androidx.core.util.Consumer
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
+import androidx.media3.common.MediaMetadata
 import android.content.pm.ActivityInfo
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.horizontalScroll
@@ -39,7 +48,8 @@ import org.schabi.newpipe.extractor.stream.StreamInfo
 fun sources(info: StreamInfo, maxSize: Int = 1080): List<Pair<String, MediaSource>> {
     val http = DefaultHttpDataSource.Factory().setUserAgent(USER_AGENT)
     val progressive = ProgressiveMediaSource.Factory(DataSource.Factory { ChunkedDataSource(http.createDataSource()) })
-    fun src(url: String) = progressive.createMediaSource(MediaItem.fromUri(url))
+    val title = MediaMetadata.Builder().setTitle(info.name).setArtist(info.uploaderName).build()
+    fun src(url: String) = progressive.createMediaSource(MediaItem.Builder().setUri(url).setMediaMetadata(title).build())
     fun Stream.direct() = isUrl && deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP
     val list = mutableListOf<Pair<String, MediaSource>>()
 
@@ -98,7 +108,32 @@ fun VideoPlayer(info: StreamInfo) {
     }
     var index by remember(info) { mutableIntStateOf(0) }
     var error by remember(info) { mutableStateOf("") }
-    val player = remember(info) { ExoPlayer.Builder(context).build() }
+    val player = remember(info) {
+        ExoPlayer.Builder(context)
+            .setAudioAttributes(AudioAttributes.DEFAULT, true)
+            .setHandleAudioBecomingNoisy(true)
+            .setWakeMode(C.WAKE_MODE_NETWORK)
+            .build()
+    }
+    var pip by remember { mutableStateOf(false) }
+    DisposableEffect(info) {
+        val host = activity as ComponentActivity
+        val upright = info.videoOnlyStreams.firstOrNull()?.let { it.height > it.width } == true
+        fun params(auto: Boolean) = PictureInPictureParams.Builder()
+            .setAspectRatio(if (upright) Rational(9, 16) else Rational(16, 9))
+            .setAutoEnterEnabled(auto).build()
+        val listener = Consumer<PictureInPictureModeChangedInfo> {
+            pip = it.isInPictureInPictureMode
+            // Closing the small window stops playback instead of leaving it running unseen.
+            if (!pip && host.lifecycle.currentState == Lifecycle.State.CREATED) PlaybackService.player?.pause()
+        }
+        host.addOnPictureInPictureModeChangedListener(listener)
+        host.setPictureInPictureParams(params(true))
+        onDispose {
+            host.removeOnPictureInPictureModeChangedListener(listener)
+            host.setPictureInPictureParams(params(false))
+        }
+    }
 
     DisposableEffect(player) {
         val listener = object : Player.Listener {
@@ -108,7 +143,13 @@ fun VideoPlayer(info: StreamInfo) {
             }
         }
         player.addListener(listener)
-        onDispose { player.release() }
+        PlaybackService.player = player
+        context.startService(Intent(context, PlaybackService::class.java))
+        onDispose {
+            PlaybackService.end()
+            context.stopService(Intent(context, PlaybackService::class.java))
+            player.release()
+        }
     }
     LaunchedEffect(player, options, index) {
         options.getOrNull(index)?.let {
@@ -119,7 +160,6 @@ fun VideoPlayer(info: StreamInfo) {
             player.play()
         }
     }
-    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { player.pause() }
 
     AndroidView(
         factory = {
@@ -128,8 +168,8 @@ fun VideoPlayer(info: StreamInfo) {
                 setFullscreenButtonClickListener { full -> fullscreen = full }
             }
         },
-        update = { it.player = player; it.setFullscreenButtonState(fullscreen) },
-        modifier = if (fullscreen) Modifier.fillMaxSize() else Modifier.fillMaxWidth().aspectRatio(16f / 9f),
+        update = { it.player = player; it.useController = !pip; it.setFullscreenButtonState(fullscreen) },
+        modifier = if (fullscreen || pip) Modifier.fillMaxSize() else Modifier.fillMaxWidth().aspectRatio(16f / 9f),
     )
     Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
         Text("Playing ${options.getOrNull(index)?.first ?: "nothing"}", Modifier.padding(horizontal = 16.dp))

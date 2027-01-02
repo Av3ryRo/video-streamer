@@ -9,8 +9,8 @@ android {
         applicationId = "com.avesdrop.yt"
         minSdk = 33
         targetSdk = 36
-        versionCode = 12
-        versionName = "build-12"
+        versionCode = 13
+        versionName = "build-13"
     }
     signingConfigs {
         create("release") {
@@ -38,5 +38,8 @@ dependencies {
     implementation("com.github.teamnewpipe:NewPipeExtractor:v0.27.3")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.9.4")
+    implementation("androidx.media3:media3-session:1.8.0")
+    implementation("androidx.work:work-runtime-ktx:2.10.1")
+    implementation("androidx.core:core-ktx:1.16.0")
     implementation("io.coil-kt:coil-compose:2.7.0")
 }

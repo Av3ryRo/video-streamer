@@ -87,6 +87,7 @@ fun SettingsScreen() {
         Button(onClick = { save.launch("yt-backup-${java.time.LocalDate.now()}.json") }) { Text("Back up") }
         OutlinedButton(onClick = { load.launch(arrayOf("*/*")) }) { Text("Restore") }
         Text("Restoring replaces your current channels, playlists, Shorts creators and learning.")
+        OutlinedButton(onClick = { checkNow(context); message = "Checking in the background" }) { Text("Check for new uploads now") }
         Text(message, Modifier.padding(top = 16.dp))
     }
 }
