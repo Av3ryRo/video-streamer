@@ -61,18 +61,19 @@ private fun Row_(title: String, sub: String, image: String?, open: () -> Unit) {
 }
 
 @Composable
-fun VideoScreen(url: String, openVideo: (String) -> Unit, openChannel: (String, String) -> Unit) {
+fun VideoScreen(url: String, mini: Boolean, expand: () -> Unit, close: () -> Unit, openVideo: (String) -> Unit, openChannel: (String, String) -> Unit) {
+    var sheet by remember(url) { mutableStateOf<String?>(null) }
     val library = Library(LocalContext.current)
     var version by remember { mutableIntStateOf(0) }
     var saving by remember { mutableStateOf(false) }
     var expanded by remember(url) { mutableStateOf(false) }
-    Column(Modifier.fillMaxSize().safeDrawingPadding()) {
+    Column(if (mini) Modifier.fillMaxWidth() else Modifier.fillMaxSize().safeDrawingPadding()) {
+        if (mini) TextButton(onClick = close, Modifier.align(androidx.compose.ui.Alignment.End).height(28.dp)) { Text("✕ Close") }
         Loaded(url, { Engine.video(url) }) { info ->
-            VideoPlayer(info)
+            VideoPlayer(info, mini, expand)
             val added = version.let { info.uploaderUrl in library.channels() }
-            var comments by remember(url) { mutableStateOf<Result<List<org.schabi.newpipe.extractor.comments.CommentsInfoItem>>?>(null) }
-            LaunchedEffect(url) { comments = withContext(Dispatchers.IO) { runCatching { Engine.comments(url) } } }
-            LazyColumn(Modifier.fillMaxSize()) {
+            sheet?.let { InfoSheet(info, it, openVideo) { sheet = null } }
+            if (!mini) LazyColumn(Modifier.fillMaxSize()) {
                 item {
                     Column(Modifier.padding(16.dp)) {
                         Text(info.name, style = MaterialTheme.typography.titleMedium)
@@ -86,22 +87,14 @@ fun VideoScreen(url: String, openVideo: (String) -> Unit, openChannel: (String, 
                             Spacer(Modifier.width(8.dp))
                             OutlinedButton(onClick = { saving = true }) { Text("Save") }
                         }
-                        val raw = info.description.content()
-                        val text = if ("${info.description.type()}" == "HTML") Html.fromHtml(raw, Html.FROM_HTML_MODE_COMPACT).toString() else raw
-                        Text(text, Modifier.clickable { expanded = !expanded }.padding(top = 8.dp), maxLines = if (expanded) Int.MAX_VALUE else 3)
-                        Text("Comments", Modifier.padding(top = 16.dp), style = MaterialTheme.typography.titleMedium)
-                        if (comments == null) Text("Loading…")
-                        if (comments?.isFailure == true) Text("Comments couldn't load")
+                        Row {
+                            listOf("Comments", "Description", "Info").forEach { name ->
+                                TextButton(onClick = { sheet = name }) { Text(name) }
+                            }
+                        }
+                        Text("Related", Modifier.padding(top = 16.dp), style = MaterialTheme.typography.titleMedium)
                     }
                 }
-                items(comments?.getOrNull().orEmpty()) { c ->
-                    ListItem(
-                        overlineContent = { Text(c.uploaderName) },
-                        headlineContent = { Text(Html.fromHtml(c.commentText.content(), Html.FROM_HTML_MODE_COMPACT).toString()) },
-                        supportingContent = { if (c.likeCount >= 0) Text("${c.likeCount} likes") },
-                    )
-                }
-                item { Text("Related", Modifier.padding(16.dp), style = MaterialTheme.typography.titleMedium) }
                 items(info.relatedItems.filterIsInstance<org.schabi.newpipe.extractor.stream.StreamInfoItem>()) {
                     Row_(it.name, it.uploaderName.orEmpty(), it.thumbnails.lastOrNull()?.url) { openVideo(it.url) }
                 }

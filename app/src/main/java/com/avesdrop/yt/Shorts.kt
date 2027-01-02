@@ -105,7 +105,7 @@ private fun mix(perCreator: Map<String, List<StreamInfoItem>>, store: Store): Li
 }
 
 @Composable
-fun ShortsScreen(menu: () -> Unit) {
+fun ShortsScreen(menu: () -> Unit, open: (String) -> Unit) {
     val context = LocalContext.current
     val store = remember { Store(context) }
     var creators by remember { mutableStateOf(store.creators()) }
@@ -119,7 +119,7 @@ fun ShortsScreen(menu: () -> Unit) {
             }
         }
     } else {
-        Feed(store, creators.keys.toList(), menu) { managing = true }
+        Feed(store, creators.keys.toList(), menu, open) { managing = true }
     }
 }
 
@@ -170,7 +170,7 @@ private fun Creators(creators: Map<String, String>, onDone: () -> Unit, change: 
 }
 
 @Composable
-private fun Feed(store: Store, creators: List<String>, menu: () -> Unit, manage: () -> Unit) {
+private fun Feed(store: Store, creators: List<String>, menu: () -> Unit, open: (String) -> Unit, manage: () -> Unit) {
     var feed by remember { mutableStateOf<List<Short_>?>(null) }
     var failed by remember { mutableIntStateOf(0) }
     var reload by remember { mutableIntStateOf(0) }
@@ -227,6 +227,13 @@ private fun Feed(store: Store, creators: List<String>, menu: () -> Unit, manage:
                     }
                 }
                 val info = result?.getOrNull()
+                var sheet by remember { mutableStateOf<String?>(null) }
+                if (info != null) sheet?.let { InfoSheet(info, it, open) { sheet = null } }
+                if (info != null && active && paused) Row(Modifier.align(Alignment.BottomEnd).padding(bottom = 80.dp)) {
+                    listOf("Comments", "Description", "Info").forEach { name ->
+                        FilledTonalButton(onClick = { sheet = name }, Modifier.padding(end = 4.dp)) { Text(name) }
+                    }
+                }
                 if (info != null) ShortPlayer(info, active, paused) { store.watched(creator, item.url, it, info.duration) }
                 else Column(Modifier.align(Alignment.Center).padding(16.dp)) {
                     Text(result?.exceptionOrNull()?.message ?: "Loading…")

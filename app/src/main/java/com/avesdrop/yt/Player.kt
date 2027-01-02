@@ -29,6 +29,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import org.schabi.newpipe.extractor.stream.SubtitlesStream
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -90,7 +91,7 @@ fun sources(info: StreamInfo, maxSize: Int = 1080): List<Pair<String, MediaSourc
 }
 
 @Composable
-fun VideoPlayer(info: StreamInfo) {
+fun VideoPlayer(info: StreamInfo, mini: Boolean, expand: () -> Unit) {
     val context = LocalContext.current
     var cap by remember(info) { mutableIntStateOf(720) }
     val history = remember { context.getSharedPreferences("history", 0) }
@@ -145,7 +146,7 @@ fun VideoPlayer(info: StreamInfo) {
             .build()
     }
     var pip by remember { mutableStateOf(false) }
-    DisposableEffect(info) {
+    DisposableEffect(info, mini) {
         val host = activity as ComponentActivity
         val upright = info.videoOnlyStreams.firstOrNull()?.let { it.height > it.width } == true
         fun params(auto: Boolean) = PictureInPictureParams.Builder()
@@ -157,7 +158,7 @@ fun VideoPlayer(info: StreamInfo) {
             if (!pip && host.lifecycle.currentState == Lifecycle.State.CREATED) PlaybackService.player?.pause()
         }
         host.addOnPictureInPictureModeChangedListener(listener)
-        host.setPictureInPictureParams(params(true))
+        host.setPictureInPictureParams(params(!mini))
         onDispose {
             host.removeOnPictureInPictureModeChangedListener(listener)
             host.setPictureInPictureParams(params(false))
@@ -204,7 +205,8 @@ fun VideoPlayer(info: StreamInfo) {
         }
     }
 
-    Box(if (fullscreen || pip) Modifier.fillMaxSize() else Modifier.fillMaxWidth().aspectRatio(16f / 9f)) {
+    Row(Modifier.clickable(enabled = mini, onClick = expand), verticalAlignment = Alignment.CenterVertically) {
+    Box(if (mini) Modifier.size(128.dp, 72.dp) else if (fullscreen || pip) Modifier.fillMaxSize() else Modifier.fillMaxWidth().aspectRatio(16f / 9f)) {
     AndroidView(
         factory = {
             PlayerView(it).apply {
@@ -212,10 +214,10 @@ fun VideoPlayer(info: StreamInfo) {
                 setFullscreenButtonClickListener { full -> fullscreen = full }
             }
         },
-        update = { it.player = player; it.useController = !pip; it.setFullscreenButtonState(fullscreen) },
+        update = { it.player = player; it.useController = !pip && !mini; it.setFullscreenButtonState(fullscreen) },
         modifier = Modifier.fillMaxSize(),
     )
-        if (pill && !pip) {
+        if (pill && !pip && !mini) {
             val s = resumeAt / 1000
             val time = if (s >= 3600) "%d:%02d:%02d".format(s / 3600, s / 60 % 60, s % 60) else "%d:%02d".format(s / 60, s % 60)
             Text(
@@ -227,7 +229,7 @@ fun VideoPlayer(info: StreamInfo) {
                 color = Color.White,
             )
         }
-        cues.lastOrNull { position >= it.start && position < it.end }?.let {
+        cues.takeUnless { mini }?.lastOrNull { position >= it.start && position < it.end }?.let {
             Text(
                 it.text,
                 Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp, start = 16.dp, end = 16.dp)
@@ -235,7 +237,17 @@ fun VideoPlayer(info: StreamInfo) {
                 color = Color.White,
             )
         }
+        // Lets a tap on the small picture reach the row.
+        if (mini) Box(Modifier.fillMaxSize().clickable(onClick = expand))
     }
+        if (mini) {
+            Text(info.name, Modifier.weight(1f).padding(horizontal = 8.dp), maxLines = 2, overflow = TextOverflow.Ellipsis)
+            var playing by remember { mutableStateOf(player.playWhenReady) }
+            LaunchedEffect(player) { while (true) { playing = player.playWhenReady; delay(250) } }
+            TextButton(onClick = { player.playWhenReady = !player.playWhenReady }) { Text(if (playing) "Pause" else "Play") }
+        }
+    }
+    if (mini) return
     Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
         Text("Playing ${options.getOrNull(index)?.first ?: "nothing"}", Modifier.padding(horizontal = 16.dp))
         if (info.subtitles.isNotEmpty()) Box {
