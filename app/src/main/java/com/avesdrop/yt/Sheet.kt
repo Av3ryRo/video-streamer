@@ -2,6 +2,15 @@
 
 package com.avesdrop.yt
 
+import android.widget.Toast
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
+import coil.compose.AsyncImage
+import kotlinx.coroutines.launch
+import org.schabi.newpipe.extractor.Page
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -50,8 +59,9 @@ private fun InAppLinks(info: StreamInfo, open: (String) -> Unit, dismiss: () -> 
 }
 
 @Composable
-fun InfoSheet(info: StreamInfo, kind: String, open: (String) -> Unit, dismiss: () -> Unit) {
-    ModalBottomSheet(onDismissRequest = dismiss) {
+fun InfoSheet(info: StreamInfo, kind: String, open: (String) -> Unit, openChannel: (String, String) -> Unit, dismiss: () -> Unit) {
+    // One fixed height: a swipe down from the top of the list closes it.
+    ModalBottomSheet(onDismissRequest = dismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         InAppLinks(info, open, dismiss) {
             var comments by remember { mutableStateOf<Result<List<CommentsInfoItem>>?>(null) }
             if (kind == "Comments") LaunchedEffect(info.url) {
@@ -73,15 +83,68 @@ fun InfoSheet(info: StreamInfo, kind: String, open: (String) -> Unit, dismiss: (
                         if (comments == null) item { Text("Loading…") }
                         if (comments?.isFailure == true) item { Text("Comments couldn't load") }
                         items(comments?.getOrNull().orEmpty()) { c ->
-                            ListItem(
-                                overlineContent = { Text(c.uploaderName) },
-                                headlineContent = { Text(linked(c.commentText)) },
-                                supportingContent = { if (c.likeCount >= 0) Text("${c.likeCount} likes") },
-                            )
+                            val visit = { url: String, name: String -> dismiss(); openChannel(url, name) }
+                            Comment(c, visit)
+                            Replies(info.url, c, visit)
                         }
                     }
                 }
             }
         }
     }
+}
+
+@Composable
+private fun Comment(c: CommentsInfoItem, visit: (String, String) -> Unit, indent: Boolean = false) {
+    val context = LocalContext.current
+    fun profile() {
+        if (c.uploaderUrl.isNullOrBlank()) Toast.makeText(context, "No channel for this commenter", Toast.LENGTH_SHORT).show()
+        else visit(c.uploaderUrl, c.uploaderName)
+    }
+    Column(Modifier.fillMaxWidth().padding(start = if (indent) 32.dp else 0.dp, top = 12.dp)) {
+        Row(Modifier.clickable { profile() }, verticalAlignment = Alignment.CenterVertically) {
+            AsyncImage(c.uploaderAvatars.firstOrNull()?.url, null, Modifier.size(24.dp).clip(CircleShape))
+            Text(c.uploaderName, Modifier.padding(start = 8.dp), style = MaterialTheme.typography.labelMedium)
+        }
+        Text(linked(c.commentText), Modifier.padding(top = 4.dp))
+        if (c.likeCount >= 0) Text("${c.likeCount} likes", style = MaterialTheme.typography.bodySmall)
+    }
+}
+
+/** Replies appear four at a time; the engine's pages are buffered in between. */
+@Composable
+private fun Replies(url: String, parent: CommentsInfoItem, visit: (String, String) -> Unit) {
+    val first = parent.replies ?: return
+    var loaded by remember(parent.commentId) { mutableStateOf(emptyList<CommentsInfoItem>()) }
+    var next by remember(parent.commentId) { mutableStateOf<Page?>(first) }
+    var shown by remember(parent.commentId) { mutableIntStateOf(0) }
+    var busy by remember { mutableStateOf(false) }
+    var failed by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    fun more() {
+        busy = true
+        failed = false
+        scope.launch {
+            val target = shown + 4
+            runCatching {
+                while (loaded.size < target) {
+                    val page = next ?: break
+                    val (items, following) = withContext(Dispatchers.IO) { Engine.replies(url, page) }
+                    loaded = loaded + items
+                    next = following
+                }
+            }.onFailure { failed = true }
+            shown = minOf(target, loaded.size)
+            busy = false
+        }
+    }
+    loaded.take(shown).forEach { Comment(it, visit, indent = true) }
+    val label = when {
+        busy -> "Loading…"
+        failed -> "Couldn't load, try again"
+        shown == 0 -> if (parent.replyCount > 0) "${parent.replyCount} replies" else "Replies"
+        shown < loaded.size || next != null -> "More"
+        else -> null
+    }
+    if (label != null) TextButton(onClick = { more() }, enabled = !busy, modifier = Modifier.padding(start = 24.dp)) { Text(label) }
 }

@@ -8,6 +8,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
+import org.schabi.newpipe.extractor.stream.StreamInfoItem
 
 @Composable
 fun Root() {
@@ -16,10 +17,11 @@ fun Root() {
     var video by remember { mutableStateOf<String?>(null) }
     var mini by remember { mutableStateOf(false) }
     var removed by remember { mutableStateOf<String?>(null) }
-    val openChannel: (String, String) -> Unit = { url, name -> channel = url to name; if (!mini) video = null }
+    var viewer by remember { mutableStateOf<Triple<List<StreamInfoItem>, String, String>?>(null) }
+    val openChannel: (String, String) -> Unit = { url, name -> viewer = null; channel = url to name; if (!mini) video = null }
     val open: (String) -> Unit = { video = it; mini = false }
     val miniShown = video != null && mini &&
-        (channel != null || screen in listOf("Home", "Playlists", "Channels"))
+        (viewer == null && (channel != null || screen in listOf("Home", "Playlists", "Channels")))
     // The minimized player waits paused on Shorts and Settings.
     LaunchedEffect(mini, miniShown) { if (mini && !miniShown) PlaybackService.player?.pause() }
     val drawer = rememberDrawerState(DrawerValue.Closed)
@@ -34,7 +36,7 @@ fun Root() {
                     NavigationDrawerItem(
                         label = { Text(name) },
                         selected = screen == name,
-                        onClick = { screen = name; channel = null; removed = null; scope.launch { drawer.close() } },
+                        onClick = { screen = name; channel = null; removed = null; viewer = null; scope.launch { drawer.close() } },
                         modifier = Modifier.padding(8.dp),
                     )
                 }
@@ -63,7 +65,13 @@ fun Root() {
             }
             channel?.let { (url, name) ->
                 BackHandler { channel = null }
-                Surface(Modifier.fillMaxSize()) { Box(Modifier.padding(bottom = if (miniShown) 100.dp else 0.dp)) { ChannelScreen(url, name, open) } }
+                Surface(Modifier.fillMaxSize()) { Box(Modifier.padding(bottom = if (miniShown) 100.dp else 0.dp)) { ChannelScreen(url, name, menu, open) { items, title, start -> viewer = Triple(items, title, start) } } }
+            }
+            viewer?.let { (items, title, start) ->
+                BackHandler { viewer = null }
+                if (video == null || mini) Surface(Modifier.fillMaxSize()) {
+                    ChannelShorts(items, title, start, menu, open, openChannel)
+                }
             }
             video?.let { url ->
                 if (!mini) BackHandler {
@@ -77,7 +85,7 @@ fun Root() {
                     tonalElevation = 3.dp,
                 ) {
                     VideoScreen(url, mini, expand = { mini = false }, close = { video = null; mini = false }, openVideo = open) { link, name ->
-                        channel = link to name; video = null
+                        viewer = null; channel = link to name; video = null
                     }
                 }
             }

@@ -9,8 +9,8 @@ android {
         applicationId = "com.avesdrop.yt"
         minSdk = 33
         targetSdk = 36
-        versionCode = 16
-        versionName = "build-16"
+        versionCode = 17
+        versionName = "build-17"
     }
     signingConfigs {
         create("release") {

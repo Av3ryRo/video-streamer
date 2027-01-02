@@ -5,6 +5,9 @@ import org.schabi.newpipe.extractor.channel.ChannelInfoItem
 import org.schabi.newpipe.extractor.channel.tabs.ChannelTabInfo
 import org.schabi.newpipe.extractor.channel.tabs.ChannelTabs
 import okhttp3.OkHttpClient
+import org.schabi.newpipe.extractor.InfoItem
+import org.schabi.newpipe.extractor.Page
+import org.schabi.newpipe.extractor.playlist.PlaylistInfo
 import org.schabi.newpipe.extractor.comments.CommentsInfo
 import org.schabi.newpipe.extractor.comments.CommentsInfoItem
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -54,6 +57,12 @@ object Engine {
 
     fun text(url: String): String = downloader.get(url).responseBody()
 
+    /** The engine has no @handle, so read it from the channel's web page. Null if that fails. */
+    fun handle(channelUrl: String): String? = runCatching {
+        val page = downloader.get(channelUrl, mapOf("Cookie" to listOf("SOCS=CAI"))).responseBody()
+        Regex("\"vanityChannelUrl\":\"https?://www\\.youtube\\.com/(@[^\"]+)\"").find(page)?.groupValues?.get(1)
+    }.getOrNull()
+
     fun suggest(query: String): List<String> = ServiceList.YouTube.suggestionExtractor.suggestionList(query)
 
     fun search(query: String): List<StreamInfoItem> {
@@ -79,6 +88,19 @@ fun Engine.uploads(channelUrl: String) = tab(channelUrl, ChannelTabs.VIDEOS)
 fun Engine.comments(url: String): List<CommentsInfoItem> = CommentsInfo.getInfo(ServiceList.YouTube, url).relatedItems
 
 fun Engine.commentCount(url: String): Long = CommentsInfo.getInfo(ServiceList.YouTube, url).commentsCount.toLong()
+
+fun Engine.channel(url: String): ChannelInfo = ChannelInfo.getInfo(ServiceList.YouTube, url)
+
+/** Items of one channel tab, whatever their kind. */
+fun Engine.channelTab(info: ChannelInfo, filter: String): List<InfoItem> {
+    val tab = info.tabs.firstOrNull { filter in it.contentFilters } ?: return emptyList()
+    return ChannelTabInfo.getInfo(ServiceList.YouTube, tab).relatedItems
+}
+
+fun Engine.playlist(url: String): List<StreamInfoItem> = PlaylistInfo.getInfo(ServiceList.YouTube, url).relatedItems
+
+fun Engine.replies(url: String, page: Page): Pair<List<CommentsInfoItem>, Page?> =
+    CommentsInfo.getMoreItems(ServiceList.YouTube, url, page).let { it.items to it.nextPage }
 
 private fun tab(channelUrl: String, filter: String): List<StreamInfoItem> {
     val tab = ChannelInfo.getInfo(ServiceList.YouTube, channelUrl).tabs

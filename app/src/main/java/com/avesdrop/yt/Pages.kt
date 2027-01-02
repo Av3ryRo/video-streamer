@@ -17,7 +17,7 @@ import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
 /** Channels and playlists, on this phone only. */
-private class Library(context: Context) {
+class Library(context: Context) {
     private val prefs = context.getSharedPreferences("library", Context.MODE_PRIVATE)
     private fun load(key: String) = JSONObject(prefs.getString(key, "{}")!!)
     private fun save(key: String, value: JSONObject) = prefs.edit().putString(key, value.toString()).apply()
@@ -36,7 +36,7 @@ private class Library(context: Context) {
 
 /** Runs a blocking engine call; shows the error with a Retry button if it fails. */
 @Composable
-private fun <T> Loaded(key: Any, block: () -> T, content: @Composable (T) -> Unit) {
+fun <T> Loaded(key: Any, block: () -> T, content: @Composable (T) -> Unit) {
     var attempt by remember(key) { mutableIntStateOf(0) }
     var result by remember(key) { mutableStateOf<Result<T>?>(null) }
     LaunchedEffect(key, attempt) { result = withContext(Dispatchers.IO) { runCatching(block) } }
@@ -52,7 +52,7 @@ private fun <T> Loaded(key: Any, block: () -> T, content: @Composable (T) -> Uni
 }
 
 @Composable
-private fun Row_(title: String, sub: String, image: String?, open: () -> Unit) {
+fun Row_(title: String, sub: String, image: String?, open: () -> Unit) {
     Column(Modifier.fillMaxWidth().clickable(onClick = open).padding(bottom = 16.dp)) {
         if (image != null) AsyncImage(image, null, Modifier.fillMaxWidth().aspectRatio(16f / 9f))
         Text(title, Modifier.padding(horizontal = 16.dp), maxLines = 2)
@@ -73,7 +73,7 @@ fun VideoScreen(url: String, mini: Boolean, expand: () -> Unit, close: () -> Uni
         Loaded(url, { Engine.video(url) }) { info ->
             VideoPlayer(info, mini, expand)
             val added = version.let { info.uploaderUrl in library.channels() }
-            sheet?.let { InfoSheet(info, it, openVideo) { sheet = null } }
+            sheet?.let { InfoSheet(info, it, openVideo, openChannel) { sheet = null } }
             if (!mini) LazyColumn(Modifier.fillMaxSize()) {
                 item {
                     Column(Modifier.padding(16.dp)) {
@@ -132,21 +132,6 @@ fun ChannelsScreen(open: (String, String) -> Unit) {
     val channels = Library(LocalContext.current).channels()
     if (channels.isEmpty()) Text("Add channels from a video page.", Modifier.padding(16.dp))
     LazyColumn { items(channels.toList()) { (url, name) -> Row_(name, "", null) { open(url, name) } } }
-}
-
-@Composable
-fun ChannelScreen(url: String, name: String, open: (String) -> Unit) {
-    val library = Library(LocalContext.current)
-    var added by remember(url) { mutableStateOf(url in library.channels()) }
-    Column(Modifier.fillMaxSize().safeDrawingPadding()) {
-        Text(name, Modifier.padding(16.dp), style = MaterialTheme.typography.titleLarge)
-        TextButton(onClick = { library.toggleChannel(url, name); added = !added }) {
-            Text(if (added) "✓ In Channels (tap to remove)" else "Add to Channels")
-        }
-        Loaded(url, { Engine.uploads(url) }) { videos ->
-            LazyColumn { items(videos) { Row_(it.name, it.textualUploadDate.orEmpty(), it.thumbnails.lastOrNull()?.url) { open(it.url) } } }
-        }
-    }
 }
 
 @Composable

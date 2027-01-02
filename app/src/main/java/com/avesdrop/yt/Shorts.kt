@@ -129,7 +129,7 @@ fun ShortsScreen(menu: () -> Unit, open: (String) -> Unit, openChannel: (String,
             }
         }
     } else {
-        Feed(store, creators.keys.toList(), null, menu, open, openChannel) { managing = true }
+        Feed(store, creators.keys.toList(), null, null, menu, open, openChannel) { managing = true }
     }
 }
 
@@ -137,8 +137,21 @@ fun ShortsScreen(menu: () -> Unit, open: (String) -> Unit, openChannel: (String,
 @Composable
 fun RemovedShorts(start: String, menu: () -> Unit, open: (String) -> Unit, openChannel: (String, String) -> Unit) {
     val context = LocalContext.current
-    Feed(remember { Store(context) }, emptyList(), start, menu, open, openChannel) {}
+    Feed(remember { Store(context) }, emptyList(), start, null, menu, open, openChannel) {}
 }
+
+/** One channel's Shorts, opened from its grid. Nothing here feeds the algorithm. */
+@Composable
+fun ChannelShorts(items: List<StreamInfoItem>, channel: String, start: String, menu: () -> Unit, open: (String) -> Unit, openChannel: (String, String) -> Unit) {
+    val context = LocalContext.current
+    val list = remember(items) { items.map { Entry(it.url, "", it.name, channel, it.thumbnails.lastOrNull()?.url) } }
+    Feed(remember { Store(context) }, emptyList(), start, list, menu, open, openChannel) {}
+}
+
+fun inAlgorithm(context: Context, url: String) = url in Store(context).creators()
+
+fun toggleAlgorithm(context: Context, url: String, name: String) =
+    Store(context).run { if (url in creators()) remove(url) else add(url, name) }
 
 fun removedShorts(context: Context): Map<String, String> = Store(context).removed()
 
@@ -212,10 +225,11 @@ fun share(context: Context, url: String) = context.startActivity(
 
 @Composable
 private fun Feed(
-    store: Store, creators: List<String>, removedStart: String?, menu: () -> Unit,
+    store: Store, creators: List<String>, start: String?, fixed: List<Entry>?, menu: () -> Unit,
     open: (String) -> Unit, openChannel: (String, String) -> Unit, manage: () -> Unit,
 ) {
-    val viewingRemoved = removedStart != null
+    val viewing = start != null
+    val viewingRemoved = viewing && fixed == null
     var feed by remember { mutableStateOf<List<Entry>?>(null) }
     var reload by remember { mutableIntStateOf(0) }
     var failed by remember { mutableIntStateOf(0) }
@@ -236,7 +250,9 @@ private fun Feed(
     }
     LaunchedEffect(reload) {
         feed = null
-        if (viewingRemoved) {
+        if (fixed != null) {
+            feed = fixed
+        } else if (viewingRemoved) {
             feed = store.removed().map { Entry(it.key, "", it.value, "", null) }
         } else {
             val results = withContext(Dispatchers.IO) {
@@ -255,7 +271,7 @@ private fun Feed(
             IconAction(R.drawable.ui_menu, "", menu)
             Text(if (list == null) "Loading…" else "No Shorts to show", Modifier.padding(16.dp))
             if (failed > 0) Text("$failed creator(s) failed to load", Modifier.padding(16.dp))
-            if (list != null && !viewingRemoved) Row {
+            if (list != null && !viewing) Row {
                 TextButton(onClick = { reload++ }) { Text("Refresh") }
                 TextButton(onClick = manage) { Text("Creators") }
             }
@@ -263,7 +279,7 @@ private fun Feed(
         return
     }
 
-    val pager = rememberPagerState(list.indexOfFirst { it.url == removedStart }.coerceAtLeast(0)) { feed?.size ?: 0 }
+    val pager = rememberPagerState(list.indexOfFirst { it.url == start }.coerceAtLeast(0)) { feed?.size ?: 0 }
     LaunchedEffect(pager.settledPage) { paused = false }
     VerticalPager(pager, Modifier.fillMaxSize().background(Color.Black), beyondViewportPageCount = 1, key = { list[it].url }) { page ->
         val entry = list[page]
@@ -292,7 +308,7 @@ private fun Feed(
                 Box(Modifier.weight(1f).fillMaxWidth()) {
                     AsyncImage(entry.thumbnail, null, Modifier.fillMaxSize())
                     if (near && info != null) ShortPlayer(info, active, paused) {
-                        if (!viewingRemoved) store.watched(entry.creator, entry.url, it, info.duration)
+                        if (!viewing) store.watched(entry.creator, entry.url, it, info.duration)
                     }
                     Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(64.dp)
                         .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black))))
@@ -337,12 +353,12 @@ private fun Feed(
                                 if (popover == "reset") pick { store.reset() } else popover = "reset"
                             }
                         } else {
-                            if (!viewingRemoved) item("Algorithm ›") { popover = "algorithm" }
+                            if (!viewing) item("Algorithm ›") { popover = "algorithm" }
                             item("Description") { pick { sheet = "Description" } }
                             item("Information") { pick { sheet = "Info" } }
                             if (viewingRemoved) item("Restore this Short") {
                                 pick { store.setRemoved(entry.url, null); feed = list - entry }
-                            } else {
+                            } else if (!viewing) {
                                 listOf("More like this" to 1.5f, "Less like this" to -1.5f).forEach { (label, delta) ->
                                     item(if (vote == label) "✓ $label" else label) {
                                         pick { if (vote.isEmpty()) { vote = label; store.adjust(entry.creator, delta) } }
@@ -357,7 +373,7 @@ private fun Feed(
                 }
             }
         }
-        if (info != null) sheet?.let { InfoSheet(info, it, open) { sheet = null } }
+        if (info != null) sheet?.let { InfoSheet(info, it, open, openChannel) { sheet = null } }
     }
 }
 
