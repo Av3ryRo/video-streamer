@@ -15,9 +15,12 @@ fun Root() {
     var channel by remember { mutableStateOf<Pair<String, String>?>(null) }
     var video by remember { mutableStateOf<String?>(null) }
     var mini by remember { mutableStateOf(false) }
+    var removed by remember { mutableStateOf<String?>(null) }
+    val openChannel: (String, String) -> Unit = { url, name -> channel = url to name; if (!mini) video = null }
     val open: (String) -> Unit = { video = it; mini = false }
-    val miniShown = video != null && mini && screen == "Home" && channel == null
-    // The minimized player lives on Home only, and waits paused while you are elsewhere.
+    val miniShown = video != null && mini &&
+        (channel != null || screen in listOf("Home", "Playlists", "Channels"))
+    // The minimized player waits paused on Shorts and Settings.
     LaunchedEffect(mini, miniShown) { if (mini && !miniShown) PlaybackService.player?.pause() }
     val drawer = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
@@ -31,7 +34,7 @@ fun Root() {
                     NavigationDrawerItem(
                         label = { Text(name) },
                         selected = screen == name,
-                        onClick = { screen = name; scope.launch { drawer.close() } },
+                        onClick = { screen = name; channel = null; removed = null; scope.launch { drawer.close() } },
                         modifier = Modifier.padding(8.dp),
                     )
                 }
@@ -41,23 +44,32 @@ fun Root() {
         Box(Modifier.fillMaxSize()) {
             if (screen == "Shorts") {
                 // Not composed under another page, so nothing keeps playing behind it.
-                if (channel == null && (video == null || mini)) ShortsScreen(menu, open)
+                if (channel == null && (video == null || mini)) ShortsScreen(menu, open, openChannel)
             } else Column(Modifier.fillMaxSize().safeDrawingPadding().padding(bottom = if (miniShown) 100.dp else 0.dp)) {
-                TextButton(onClick = menu) { Text("☰", style = MaterialTheme.typography.titleLarge) }
+                IconAction(R.drawable.ui_menu, "", menu)
                 when (screen) {
                     "Playlists" -> PlaylistsScreen(open)
-                    "Settings" -> SettingsScreen()
+                    "Settings" -> SettingsScreen { removed = it }
                     "Channels" -> ChannelsScreen { url, name -> channel = url to name }
                     else -> App(open)
                 }
             }
             if (screen != "Home") BackHandler { screen = "Home" }
+            removed?.let { start ->
+                BackHandler { removed = null }
+                if (channel == null && (video == null || mini)) Surface(Modifier.fillMaxSize()) {
+                    RemovedShorts(start, menu, open, openChannel)
+                }
+            }
             channel?.let { (url, name) ->
                 BackHandler { channel = null }
-                Surface(Modifier.fillMaxSize()) { ChannelScreen(url, name, open) }
+                Surface(Modifier.fillMaxSize()) { Box(Modifier.padding(bottom = if (miniShown) 100.dp else 0.dp)) { ChannelScreen(url, name, open) } }
             }
             video?.let { url ->
-                if (!mini) BackHandler { mini = true; screen = "Home"; channel = null }
+                if (!mini) BackHandler {
+                    mini = true
+                    if (channel == null && screen !in listOf("Home", "Playlists", "Channels")) { screen = "Home"; removed = null }
+                }
                 Surface(
                     if (!mini) Modifier.fillMaxSize()
                     else if (miniShown) Modifier.align(Alignment.BottomCenter).fillMaxWidth().navigationBarsPadding()

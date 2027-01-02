@@ -78,6 +78,8 @@ fun Engine.shorts(channelUrl: String) = tab(channelUrl, ChannelTabs.SHORTS)
 fun Engine.uploads(channelUrl: String) = tab(channelUrl, ChannelTabs.VIDEOS)
 fun Engine.comments(url: String): List<CommentsInfoItem> = CommentsInfo.getInfo(ServiceList.YouTube, url).relatedItems
 
+fun Engine.commentCount(url: String): Long = CommentsInfo.getInfo(ServiceList.YouTube, url).commentsCount.toLong()
+
 private fun tab(channelUrl: String, filter: String): List<StreamInfoItem> {
     val tab = ChannelInfo.getInfo(ServiceList.YouTube, channelUrl).tabs
         .firstOrNull { filter in it.contentFilters } ?: return emptyList()

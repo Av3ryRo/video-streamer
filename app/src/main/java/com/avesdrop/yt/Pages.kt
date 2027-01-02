@@ -63,7 +63,8 @@ private fun Row_(title: String, sub: String, image: String?, open: () -> Unit) {
 @Composable
 fun VideoScreen(url: String, mini: Boolean, expand: () -> Unit, close: () -> Unit, openVideo: (String) -> Unit, openChannel: (String, String) -> Unit) {
     var sheet by remember(url) { mutableStateOf<String?>(null) }
-    val library = Library(LocalContext.current)
+    val context = LocalContext.current
+    val library = Library(context)
     var version by remember { mutableIntStateOf(0) }
     var saving by remember { mutableStateOf(false) }
     var expanded by remember(url) { mutableStateOf(false) }
@@ -76,9 +77,8 @@ fun VideoScreen(url: String, mini: Boolean, expand: () -> Unit, close: () -> Uni
             if (!mini) LazyColumn(Modifier.fillMaxSize()) {
                 item {
                     Column(Modifier.padding(16.dp)) {
-                        Text(info.name, style = MaterialTheme.typography.titleMedium)
-                        val likes = if (info.likeCount >= 0) " · %,d likes".format(info.likeCount) else ""
-                        Text("%,d views".format(info.viewCount) + likes)
+                        Text(info.name, Modifier.clickable { sheet = "Description" }, style = MaterialTheme.typography.titleMedium)
+                        Text("%,d views".format(info.viewCount))
                         TextButton(onClick = { openChannel(info.uploaderUrl, info.uploaderName) }) { Text(info.uploaderName) }
                         Row {
                             Button(onClick = { library.toggleChannel(info.uploaderUrl, info.uploaderName); version++ }) {
@@ -88,8 +88,17 @@ fun VideoScreen(url: String, mini: Boolean, expand: () -> Unit, close: () -> Uni
                             OutlinedButton(onClick = { saving = true }) { Text("Save") }
                         }
                         Row {
-                            listOf("Comments", "Description", "Info").forEach { name ->
-                                TextButton(onClick = { sheet = name }) { Text(name) }
+                            if (info.likeCount >= 0) IconAction(R.drawable.ui_like, "%,d".format(info.likeCount)) {}
+                            IconAction(R.drawable.ui_comment, "Comments") { sheet = "Comments" }
+                            IconAction(R.drawable.ui_share, "Share") { share(context, url) }
+                            Box {
+                                var more by remember { mutableStateOf(false) }
+                                IconAction(R.drawable.ui_more, "More") { more = true }
+                                DropdownMenu(more, onDismissRequest = { more = false }) {
+                                    listOf("Description" to "Description", "Information" to "Info").forEach { (label, kind) ->
+                                        DropdownMenuItem(text = { Text(label) }, onClick = { more = false; sheet = kind })
+                                    }
+                                }
                             }
                         }
                         Text("Related", Modifier.padding(top = 16.dp), style = MaterialTheme.typography.titleMedium)

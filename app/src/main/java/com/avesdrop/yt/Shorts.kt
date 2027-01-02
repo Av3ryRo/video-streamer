@@ -4,6 +4,11 @@ package com.avesdrop.yt
 
 import android.app.Activity
 import android.content.Context
+import android.content.Intent
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.res.painterResource
 import android.view.WindowInsetsController
 import androidx.compose.foundation.background
 import androidx.compose.ui.graphics.Color
@@ -47,6 +52,10 @@ private class Store(context: Context) {
     fun status(): Map<String, String> = read("seen").associateWith { "w" } +
         read("status").associate { it.substringBefore('\t') to it.substringAfter('\t') }
 
+    fun removed(): Map<String, String> = read("removed").associate { it.substringBefore('\t') to it.substringAfter('\t') }
+    fun setRemoved(url: String, title: String?) =
+        writeMap("removed", if (title == null) removed() - url else removed() + (url to title))
+
     fun score(creator: String) = prefs.getFloat("score:$creator", 0f)
     fun adjust(creator: String, delta: Float) =
         prefs.edit().putFloat("score:$creator", (score(creator) * 0.95f + delta).coerceIn(-4f, 4f)).apply()
@@ -76,8 +85,9 @@ private typealias Short_ = Pair<String, StreamInfoItem>
 /** Favoured creators come up more often; one rewatch follows every five new Shorts. */
 private fun mix(perCreator: Map<String, List<StreamInfoItem>>, store: Store): List<Short_> {
     val status = store.status()
-    val fresh = perCreator.mapValues { (_, list) -> ArrayDeque(list.filter { it.url !in status }) }
-    val all = perCreator.flatMap { (creator, list) -> list.map { creator to it } }
+    val gone = store.removed().keys
+    val fresh = perCreator.mapValues { (_, list) -> ArrayDeque(list.filter { it.url !in status && it.url !in gone }) }
+    val all = perCreator.flatMap { (creator, list) -> list.filter { it.url !in gone }.map { creator to it } }
     // Replayed ones first, then other watched ones; skipped ones never return.
     val old = (all.filter { status[it.second.url] == "l" }.shuffled() +
         all.filter { status[it.second.url] == "w" }.shuffled()).toMutableList()
@@ -105,23 +115,32 @@ private fun mix(perCreator: Map<String, List<StreamInfoItem>>, store: Store): Li
 }
 
 @Composable
-fun ShortsScreen(menu: () -> Unit, open: (String) -> Unit) {
+fun ShortsScreen(menu: () -> Unit, open: (String) -> Unit, openChannel: (String, String) -> Unit) {
     val context = LocalContext.current
     val store = remember { Store(context) }
     var creators by remember { mutableStateOf(store.creators()) }
     var managing by remember { mutableStateOf(creators.isEmpty()) }
     if (managing) {
         Column(Modifier.safeDrawingPadding()) {
-            TextButton(onClick = menu) { Text("☰") }
+            IconAction(R.drawable.ui_menu, "", menu)
             Creators(creators, onDone = { managing = false }) { url, name ->
                 if (name == null) store.remove(url) else store.add(url, name)
                 creators = store.creators()
             }
         }
     } else {
-        Feed(store, creators.keys.toList(), menu, open) { managing = true }
+        Feed(store, creators.keys.toList(), null, menu, open, openChannel) { managing = true }
     }
 }
+
+/** Removed Shorts, in list order, starting at the chosen one. Nothing here feeds the algorithm. */
+@Composable
+fun RemovedShorts(start: String, menu: () -> Unit, open: (String) -> Unit, openChannel: (String, String) -> Unit) {
+    val context = LocalContext.current
+    Feed(remember { Store(context) }, emptyList(), start, menu, open, openChannel) {}
+}
+
+fun removedShorts(context: Context): Map<String, String> = Store(context).removed()
 
 @Composable
 private fun Creators(creators: Map<String, String>, onDone: () -> Unit, change: (String, String?) -> Unit) {
@@ -169,104 +188,182 @@ private fun Creators(creators: Map<String, String>, onDone: () -> Unit, change: 
     }
 }
 
+
+private class Entry(val url: String, val creator: String, val title: String, val channel: String, val thumbnail: String?)
+
+private fun compact(n: Long) = when {
+    n < 0 -> "–"
+    n >= 1_000_000 -> "%.1fM".format(n / 1e6)
+    n >= 1_000 -> "%.1fk".format(n / 1e3)
+    else -> "$n"
+}
+
 @Composable
-private fun Feed(store: Store, creators: List<String>, menu: () -> Unit, open: (String) -> Unit, manage: () -> Unit) {
-    var feed by remember { mutableStateOf<List<Short_>?>(null) }
-    var failed by remember { mutableIntStateOf(0) }
+fun IconAction(icon: Int, label: String, click: () -> Unit) {
+    Column(Modifier.clickable(onClick = click).padding(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Icon(painterResource(icon), label, Modifier.size(28.dp))
+        if (label.isNotEmpty()) Text(label, style = MaterialTheme.typography.labelMedium)
+    }
+}
+
+fun share(context: Context, url: String) = context.startActivity(
+    Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, url), null)
+)
+
+@Composable
+private fun Feed(
+    store: Store, creators: List<String>, removedStart: String?, menu: () -> Unit,
+    open: (String) -> Unit, openChannel: (String, String) -> Unit, manage: () -> Unit,
+) {
+    val viewingRemoved = removedStart != null
+    var feed by remember { mutableStateOf<List<Entry>?>(null) }
     var reload by remember { mutableIntStateOf(0) }
+    var failed by remember { mutableIntStateOf(0) }
     var paused by remember { mutableStateOf(false) }
-    val window = (LocalContext.current as Activity).window
-    // System bars show while paused and hide while playing.
-    DisposableEffect(paused) {
-        val bars = window.insetsController
-        bars?.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-        val types = android.view.WindowInsets.Type.systemBars()
-        if (paused) bars?.show(types) else bars?.hide(types)
-        onDispose { bars?.show(android.view.WindowInsets.Type.systemBars()) }
-    }
-    @Composable
-    fun Controls() = Row(Modifier.safeDrawingPadding(), verticalAlignment = Alignment.CenterVertically) {
-        TextButton(onClick = menu) { Text("☰") }
-        TextButton(onClick = manage) { Text("Creators") }
-        TextButton(onClick = { paused = false; reload++ }) { Text("Refresh") }
-        if (failed > 0) Text("$failed failed")
-    }
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    val window = (context as Activity).window
     val cache = remember { mutableMapOf<String, Deferred<Result<StreamInfo>>>() }
     fun stream(url: String) = cache.getOrPut(url) { scope.async(Dispatchers.IO) { runCatching { Engine.video(url) } } }
 
+    // System bars show while paused and hide while playing.
+    DisposableEffect(paused) {
+        val bars = window.insetsController
+        val types = android.view.WindowInsets.Type.systemBars()
+        bars?.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        if (paused) bars?.show(types) else bars?.hide(types)
+        onDispose { bars?.show(types) }
+    }
     LaunchedEffect(reload) {
         feed = null
-        val results = withContext(Dispatchers.IO) {
-            creators.map { async { runCatching { it to Engine.shorts(it) } } }.awaitAll()
+        if (viewingRemoved) {
+            feed = store.removed().map { Entry(it.key, "", it.value, "", null) }
+        } else {
+            val results = withContext(Dispatchers.IO) {
+                creators.map { async { runCatching { it to Engine.shorts(it) } } }.awaitAll()
+            }
+            failed = results.count { it.isFailure }
+            val names = store.creators()
+            feed = mix(results.mapNotNull { it.getOrNull() }.toMap(), store).map { (creator, item) ->
+                Entry(item.url, creator, item.name, names[creator].orEmpty(), item.thumbnails.lastOrNull()?.url)
+            }
         }
-        failed = results.count { it.isFailure }
-        feed = mix(results.mapNotNull { it.getOrNull() }.toMap(), store)
+    }
+    val list = feed
+    if (list.isNullOrEmpty()) {
+        Column(Modifier.safeDrawingPadding()) {
+            IconAction(R.drawable.ui_menu, "", menu)
+            Text(if (list == null) "Loading…" else "No Shorts to show", Modifier.padding(16.dp))
+            if (failed > 0) Text("$failed creator(s) failed to load", Modifier.padding(16.dp))
+            if (list != null && !viewingRemoved) Row {
+                TextButton(onClick = { reload++ }) { Text("Refresh") }
+                TextButton(onClick = manage) { Text("Creators") }
+            }
+        }
+        return
     }
 
-    val list = feed
-    if (list == null) { Column { Controls(); Text("Loading…", Modifier.padding(16.dp)) }; return }
-    if (list.isEmpty()) { Column { Controls(); Text("No Shorts to show", Modifier.padding(16.dp)) }; return }
-
-    val pager = rememberPagerState { list.size }
+    val pager = rememberPagerState(list.indexOfFirst { it.url == removedStart }.coerceAtLeast(0)) { feed?.size ?: 0 }
     LaunchedEffect(pager.settledPage) { paused = false }
-    VerticalPager(pager, Modifier.fillMaxSize(), beyondViewportPageCount = 1) { page ->
-        val (creator, item) = list[page]
-        var vote by remember(item.url) { mutableStateOf("") }
-        Box(Modifier.fillMaxSize().background(Color.Black).clickable { paused = !paused }) {
-            val active = page == pager.settledPage
-            AsyncImage(item.thumbnails.lastOrNull()?.url, null, Modifier.fillMaxSize())
-            // The next page gets a paused, buffering player so a swipe starts quickly.
-            if (active || page == pager.settledPage + 1) {
-                var attempt by remember { mutableIntStateOf(0) }
-                var result by remember { mutableStateOf<Result<StreamInfo>?>(null) }
-                LaunchedEffect(item.url, attempt) { result = stream(item.url).await() }
-                LaunchedEffect(active, result) {
-                    if (active && result?.isSuccess == true) {
-                        list.getOrNull(page + 1)?.let { stream(it.second.url) }
-                    }
-                }
-                val info = result?.getOrNull()
-                var sheet by remember { mutableStateOf<String?>(null) }
-                if (info != null) sheet?.let { InfoSheet(info, it, open) { sheet = null } }
-                if (info != null && active && paused) Row(Modifier.align(Alignment.BottomEnd).padding(bottom = 80.dp)) {
-                    listOf("Comments", "Description", "Info").forEach { name ->
-                        FilledTonalButton(onClick = { sheet = name }, Modifier.padding(end = 4.dp)) { Text(name) }
-                    }
-                }
-                if (info != null) ShortPlayer(info, active, paused) { store.watched(creator, item.url, it, info.duration) }
-                else Column(Modifier.align(Alignment.Center).padding(16.dp)) {
-                    Text(result?.exceptionOrNull()?.message ?: "Loading…")
-                    if (result != null) Button(onClick = {
-                        cache.remove(item.url); result = null; attempt++
-                    }) { Text("Retry") }
-                }
-            }
-            if (active && paused) Column(Modifier.align(Alignment.CenterEnd), horizontalAlignment = Alignment.End) {
-                listOf("More like this" to 1.5f, "Less like this" to -1.5f).forEach { (label, delta) ->
-                    FilledTonalButton(
-                        onClick = { vote = label; store.adjust(creator, delta) },
-                        enabled = vote.isEmpty(),
-                        modifier = Modifier.padding(4.dp),
-                    ) { Text(if (vote == label) "✓ $label" else label) }
-                }
-            }
-            Column(Modifier.align(Alignment.BottomStart).padding(16.dp)) {
-                Text(item.uploaderName.orEmpty().ifBlank { store.creators()[creator].orEmpty() }, style = MaterialTheme.typography.labelLarge)
-                Text(item.name, maxLines = 2)
-            }
-            if (active && paused) Controls()
+    VerticalPager(pager, Modifier.fillMaxSize().background(Color.Black), beyondViewportPageCount = 1, key = { list[it].url }) { page ->
+        val entry = list[page]
+        val active = page == pager.settledPage
+        var attempt by remember { mutableIntStateOf(0) }
+        var result by remember { mutableStateOf<Result<StreamInfo>?>(null) }
+        var sheet by remember { mutableStateOf<String?>(null) }
+        var popover by remember { mutableStateOf("") }
+        var vote by remember { mutableStateOf("") }
+        var comments by remember { mutableStateOf(-1L) }
+        val near = active || page == pager.settledPage + 1
+        val info = result?.getOrNull()
+        if (near) LaunchedEffect(attempt) { result = stream(entry.url).await() }
+        LaunchedEffect(active, info) {
+            if (active && info != null) list.getOrNull(page + 1)?.let { stream(it.url) }
         }
+        LaunchedEffect(active, paused) {
+            if (active && paused && comments < 0) {
+                comments = withContext(Dispatchers.IO) { runCatching { Engine.commentCount(entry.url) }.getOrDefault(-1L) }
+            }
+        }
+        val channel = info?.uploaderName ?: entry.channel
+
+        Box(Modifier.fillMaxSize().clickable { paused = !paused }) {
+            Column(Modifier.fillMaxSize()) {
+                Box(Modifier.weight(1f).fillMaxWidth()) {
+                    AsyncImage(entry.thumbnail, null, Modifier.fillMaxSize())
+                    if (near && info != null) ShortPlayer(info, active, paused) {
+                        if (!viewingRemoved) store.watched(entry.creator, entry.url, it, info.duration)
+                    }
+                    Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(64.dp)
+                        .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black))))
+                }
+                Column(Modifier.padding(start = 12.dp, end = 12.dp, bottom = 32.dp)) {
+                    Text(entry.title, Modifier.clickable(enabled = info != null) { paused = true; sheet = "Description" }, maxLines = 2)
+                    Row(
+                        Modifier.clickable(enabled = info != null) { info?.let { openChannel(it.uploaderUrl, it.uploaderName) } }.padding(top = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        AsyncImage(info?.uploaderAvatars?.lastOrNull()?.url, null, Modifier.size(32.dp).clip(CircleShape).background(Color.DarkGray))
+                        Text(channel, Modifier.padding(start = 8.dp))
+                    }
+                }
+            }
+            result?.exceptionOrNull()?.let { error ->
+                Column(Modifier.align(Alignment.Center).padding(16.dp)) {
+                    Text(error.message ?: "Couldn't load")
+                    Button(onClick = { cache.remove(entry.url); result = null; attempt++ }) { Text("Retry") }
+                }
+            }
+            if (active && (paused || info == null)) {
+                Box(Modifier.safeDrawingPadding()) { IconAction(R.drawable.ui_menu, "", menu) }
+            }
+            if (active && paused && info != null) Column(
+                Modifier.align(Alignment.BottomEnd).padding(bottom = 48.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                IconAction(R.drawable.ui_like, compact(info.likeCount)) {}
+                IconAction(R.drawable.ui_comment, compact(comments)) { sheet = "Comments" }
+                IconAction(R.drawable.ui_share, "Share") { share(context, entry.url) }
+                Box {
+                    IconAction(R.drawable.ui_more, "More") { popover = "main" }
+                    DropdownMenu(popover.isNotEmpty(), onDismissRequest = { popover = "" }) {
+                        @Composable
+                        fun item(label: String, click: () -> Unit) = DropdownMenuItem(text = { Text(label) }, onClick = click)
+                        fun pick(action: () -> Unit) { popover = ""; action() }
+                        if (popover == "algorithm" || popover == "reset") {
+                            item("Creators") { pick(manage) }
+                            item("Refresh") { pick { paused = false; reload++ } }
+                            item(if (popover == "reset") "Tap again to reset" else "Reset learning") {
+                                if (popover == "reset") pick { store.reset() } else popover = "reset"
+                            }
+                        } else {
+                            if (!viewingRemoved) item("Algorithm ›") { popover = "algorithm" }
+                            item("Description") { pick { sheet = "Description" } }
+                            item("Information") { pick { sheet = "Info" } }
+                            if (viewingRemoved) item("Restore this Short") {
+                                pick { store.setRemoved(entry.url, null); feed = list - entry }
+                            } else {
+                                listOf("More like this" to 1.5f, "Less like this" to -1.5f).forEach { (label, delta) ->
+                                    item(if (vote == label) "✓ $label" else label) {
+                                        pick { if (vote.isEmpty()) { vote = label; store.adjust(entry.creator, delta) } }
+                                    }
+                                }
+                                item("Remove this Short") {
+                                    pick { store.setRemoved(entry.url, entry.title); paused = false; feed = list - entry }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if (info != null) sheet?.let { InfoSheet(info, it, open) { sheet = null } }
     }
 }
 
 @Composable
 private fun ShortPlayer(info: StreamInfo, active: Boolean, paused: Boolean, onWatched: (Long) -> Unit) {
     val report by rememberUpdatedState(onWatched)
-    var frozen by remember(info) { mutableLongStateOf(0L) }
-    var dropped by remember(info) { mutableIntStateOf(0) }
-    val started = remember(info) { System.currentTimeMillis() }
-    var timing by remember(info) { mutableStateOf("") }
     val context = LocalContext.current
     val options = remember(info) { sources(info, maxSize = 720) }
     var index by remember(info) { mutableIntStateOf(0) }
@@ -276,24 +373,9 @@ private fun ShortPlayer(info: StreamInfo, active: Boolean, paused: Boolean, onWa
             .setLoadControl(DefaultLoadControl.Builder().setBufferDurationsMs(30_000, 60_000, 500, 1_000).build())
             .build().apply {
                 repeatMode = Player.REPEAT_MODE_ONE
-                // Also caps the HLS backup source at 720p, portrait or landscape.
                 trackSelectionParameters = trackSelectionParameters.buildUpon().setMaxVideoSize(1280, 1280).build()
             }
     }
-
-    // Counts any time the playback position stands still, whatever the cause.
-    LaunchedEffect(player, active) {
-        var last = -1L
-        while (active) {
-            delay(250)
-            val now = player.currentPosition
-            if (timing.isNotEmpty() && player.playWhenReady && now == last) frozen += 250
-            last = now
-            dropped = player.videoDecoderCounters?.droppedBufferCount ?: 0
-        }
-    }
-
-    // Adds up real playing time, including replays, and reports it on leaving this Short.
     LaunchedEffect(player, active) {
         if (!active) return@LaunchedEffect
         var played = 0L
@@ -306,13 +388,8 @@ private fun ShortPlayer(info: StreamInfo, active: Boolean, paused: Boolean, onWa
             report(played)
         }
     }
-
     DisposableEffect(player) {
         player.addListener(object : Player.Listener {
-            override fun onRenderedFirstFrame() {
-                if (timing.isEmpty()) timing = "${options[index].first}, picture after ${System.currentTimeMillis() - started} ms"
-            }
-
             override fun onPlayerError(error: PlaybackException) {
                 if (index < options.lastIndex) index++ else failure = error.errorCodeName
             }
@@ -328,7 +405,6 @@ private fun ShortPlayer(info: StreamInfo, active: Boolean, paused: Boolean, onWa
         player.playWhenReady = active && !paused
         if (!active) player.seekTo(0)
     }
-
     Box(Modifier.fillMaxSize()) {
         AndroidView(
             // Inflated from XML because only XML can select a TextureView.
@@ -339,7 +415,6 @@ private fun ShortPlayer(info: StreamInfo, active: Boolean, paused: Boolean, onWa
             update = { it.player = player },
             modifier = Modifier.fillMaxSize(),
         )
-        if (paused) Text("$timing, frozen ${frozen / 1000.0}s, dropped $dropped", Modifier.align(Alignment.TopEnd).safeDrawingPadding().padding(top = 56.dp, end = 8.dp), style = MaterialTheme.typography.labelSmall)
         if (failure.isNotEmpty() || options.isEmpty()) Text("Can't play this one $failure", Modifier.align(Alignment.Center))
     }
 }

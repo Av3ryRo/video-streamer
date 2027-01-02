@@ -5,6 +5,7 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts.CreateDocument
 import androidx.activity.result.contract.ActivityResultContracts.OpenDocument
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -68,8 +69,23 @@ private fun restore(context: Context, uri: Uri) {
 }
 
 @Composable
-fun SettingsScreen() {
+fun SettingsScreen(watchRemoved: (String) -> Unit) {
     val context = LocalContext.current
+    var listing by remember { mutableStateOf(false) }
+    if (listing) {
+        androidx.activity.compose.BackHandler { listing = false }
+        val items = removedShorts(context).toList()
+        Text(if (items.isEmpty()) "No removed Shorts" else "Removed Shorts", Modifier.padding(16.dp), style = MaterialTheme.typography.titleLarge)
+        androidx.compose.foundation.lazy.LazyColumn {
+            items(items.size) { i ->
+                ListItem(
+                    modifier = Modifier.clickable { watchRemoved(items[i].first) },
+                    headlineContent = { Text(items[i].second) },
+                )
+            }
+        }
+        return
+    }
     var popular by remember { mutableStateOf(favorPopular(context)) }
     var message by remember { mutableStateOf("") }
     fun attempt(done: String, action: () -> Unit) {
@@ -87,6 +103,7 @@ fun SettingsScreen() {
             Text("Favor popular creators in search", Modifier.weight(1f))
             Switch(popular, { popular = it; context.prefs("settings").edit().putBoolean("popular", it).apply() })
         }
+        TextButton(onClick = { listing = true }) { Text("Removed Shorts") }
         Button(onClick = { save.launch("yt-backup-${java.time.LocalDate.now()}.json") }) { Text("Back up") }
         OutlinedButton(onClick = { load.launch(arrayOf("*/*")) }) { Text("Restore") }
         Text("Restoring replaces your current channels, playlists, Shorts creators and learning.")
