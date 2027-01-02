@@ -2,6 +2,13 @@
 
 package com.avesdrop.yt
 
+import android.app.Activity
+import android.content.pm.ActivityInfo
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.Alignment
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -64,7 +71,31 @@ fun sources(info: StreamInfo, maxSize: Int = 1080): List<Pair<String, MediaSourc
 @Composable
 fun VideoPlayer(info: StreamInfo) {
     val context = LocalContext.current
-    val options = remember(info) { sources(info) }
+    var cap by remember(info) { mutableIntStateOf(1080) }
+    var fullscreen by remember(info) { mutableStateOf(false) }
+    val options = remember(info, cap) { sources(info, cap) }
+    val latest by rememberUpdatedState(options)
+    val qualities = remember(info) {
+        info.videoOnlyStreams.filter { it.codec.orEmpty().startsWith("avc1") }
+            .map { minOf(it.width, it.height) }.filter { it in 144..1080 }.distinct().sortedDescending()
+    }
+    val activity = context as Activity
+    if (fullscreen) {
+        BackHandler { fullscreen = false }
+        DisposableEffect(Unit) {
+            val bars = android.view.WindowInsets.Type.systemBars()
+            val video = info.videoOnlyStreams.firstOrNull()
+            // Upright videos stay in portrait.
+            if (video == null || video.width >= video.height) {
+                activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            }
+            activity.window.insetsController?.hide(bars)
+            onDispose {
+                activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                activity.window.insetsController?.show(bars)
+            }
+        }
+    }
     var index by remember(info) { mutableIntStateOf(0) }
     var error by remember(info) { mutableStateOf("") }
     val player = remember(info) { ExoPlayer.Builder(context).build() }
@@ -72,14 +103,14 @@ fun VideoPlayer(info: StreamInfo) {
     DisposableEffect(player) {
         val listener = object : Player.Listener {
             override fun onPlayerError(e: PlaybackException) {
-                error += "${options[index].first}: ${e.errorCodeName} ${e.cause?.message.orEmpty()}\n"
-                if (index < options.lastIndex) index++
+                error += "${latest[index].first}: ${e.errorCodeName} ${e.cause?.message.orEmpty()}\n"
+                if (index < latest.lastIndex) index++
             }
         }
         player.addListener(listener)
         onDispose { player.release() }
     }
-    LaunchedEffect(player, index) {
+    LaunchedEffect(player, options, index) {
         options.getOrNull(index)?.let {
             val position = player.currentPosition
             player.setMediaSource(it.second)
@@ -91,10 +122,18 @@ fun VideoPlayer(info: StreamInfo) {
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) { player.pause() }
 
     AndroidView(
-        factory = { PlayerView(it).apply { keepScreenOn = true } },
-        update = { it.player = player },
-        modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f),
+        factory = {
+            PlayerView(it).apply {
+                keepScreenOn = true
+                setFullscreenButtonClickListener { full -> fullscreen = full }
+            }
+        },
+        update = { it.player = player; it.setFullscreenButtonState(fullscreen) },
+        modifier = if (fullscreen) Modifier.fillMaxSize() else Modifier.fillMaxWidth().aspectRatio(16f / 9f),
     )
-    Text("Source: ${options.getOrNull(index)?.first ?: "none found"}", Modifier.padding(horizontal = 16.dp))
+    Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
+        Text("Playing ${options.getOrNull(index)?.first ?: "nothing"}", Modifier.padding(horizontal = 16.dp))
+        qualities.forEach { size -> TextButton(onClick = { index = 0; error = ""; cap = size }) { Text("${size}p") } }
+    }
     if (error.isNotEmpty()) Text(error, Modifier.padding(16.dp))
 }

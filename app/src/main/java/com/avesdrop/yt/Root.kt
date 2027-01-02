@@ -21,7 +21,7 @@ fun Root() {
         gesturesEnabled = drawer.isOpen,
         drawerContent = {
             ModalDrawerSheet {
-                listOf("Home", "Shorts", "Playlists", "Channels").forEach { name ->
+                listOf("Home", "Shorts", "Playlists", "Channels", "Settings").forEach { name ->
                     NavigationDrawerItem(
                         label = { Text(name) },
                         selected = screen == name,
@@ -40,6 +40,7 @@ fun Root() {
                 TextButton(onClick = menu) { Text("☰", style = MaterialTheme.typography.titleLarge) }
                 when (screen) {
                     "Playlists" -> PlaylistsScreen { video = it }
+                    "Settings" -> SettingsScreen()
                     "Channels" -> ChannelsScreen { url, name -> channel = url to name }
                     else -> App { video = it }
                 }

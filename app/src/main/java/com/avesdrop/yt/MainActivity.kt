@@ -51,6 +51,7 @@ fun App(open: (String) -> Unit) {
     var job by remember { mutableStateOf<Job?>(null) }
     val scope = rememberCoroutineScope()
     val focus = LocalFocusManager.current
+    val context = androidx.compose.ui.platform.LocalContext.current
 
     fun <T> load(block: () -> T, done: (T) -> Unit) {
         job?.cancel()
@@ -79,7 +80,7 @@ fun App(open: (String) -> Unit) {
         results = emptyList()
         focus.clearFocus()
         load({ Engine.search(text) }) {
-            results = it
+            results = if (favorPopular(context)) boost(it) else it
             if (it.isEmpty()) status = "No results"
         }
     }
