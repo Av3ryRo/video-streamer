@@ -33,28 +33,71 @@ import org.schabi.newpipe.extractor.stream.StreamInfoItem
 private class Store(context: Context) {
     private val prefs = context.getSharedPreferences("shorts", Context.MODE_PRIVATE)
     fun creators(): Map<String, String> = read("creators").associate { it.substringBefore('\t') to it.substringAfter('\t') }
-    fun seen(): Set<String> = read("seen")
     private fun read(key: String) = prefs.getStringSet(key, emptySet()).orEmpty().toSet()
     private fun write(key: String, value: Set<String>) = prefs.edit().putStringSet(key, value).apply()
-    fun add(url: String, name: String) = write("creators", (creators() + (url to name)).map { "${it.key}\t${it.value}" }.toSet())
-    fun remove(url: String) = write("creators", (creators() - url).map { "${it.key}\t${it.value}" }.toSet())
-    fun markSeen(url: String) = write("seen", seen() + url)
+    private fun writeMap(key: String, value: Map<String, String>) = write(key, value.map { "${it.key}\t${it.value}" }.toSet())
+    fun add(url: String, name: String) = writeMap("creators", creators() + (url to name))
+    fun remove(url: String) = writeMap("creators", creators() - url)
+
+    /** Video url to "l" (replayed), "w" (watched) or "s" (skipped). Older builds only kept "seen". */
+    fun status(): Map<String, String> = read("seen").associateWith { "w" } +
+        read("status").associate { it.substringBefore('\t') to it.substringAfter('\t') }
+
+    fun score(creator: String) = prefs.getFloat("score:$creator", 0f)
+    fun adjust(creator: String, delta: Float) =
+        prefs.edit().putFloat("score:$creator", (score(creator) * 0.95f + delta).coerceIn(-4f, 4f)).apply()
+
+    fun watched(creator: String, url: String, playedMs: Long, seconds: Long) {
+        if (playedMs < 1_500) return // swiped straight past: still unseen
+        val ratio = if (seconds > 0) playedMs / (seconds * 1000f) else 0f
+        val (code, delta) = when {
+            ratio >= 1.5f -> "l" to 0.5f
+            ratio >= 0.8f -> "w" to 0.3f
+            playedMs < 4_000 && ratio < 0.5f -> "s" to -0.3f
+            else -> "w" to 0f
+        }
+        writeMap("status", status() + (url to code))
+        adjust(creator, delta)
+    }
+
+    fun reset() {
+        val edit = prefs.edit().remove("seen").remove("status")
+        prefs.all.keys.filter { it.startsWith("score:") }.forEach { edit.remove(it) }
+        edit.apply()
+    }
 }
 
-/** Unseen first, creators taking turns, with one rewatch after every five new ones. */
-private fun mix(perCreator: List<List<StreamInfoItem>>, seen: Set<String>): List<StreamInfoItem> {
-    val queues = perCreator.map { list -> ArrayDeque(list.filter { it.url !in seen }) }.shuffled()
-    val fresh = buildList {
-        while (queues.any { it.isNotEmpty() }) queues.forEach { q -> q.removeFirstOrNull()?.let { add(it) } }
-    }
-    val old = ArrayDeque(perCreator.flatten().filter { it.url in seen }.shuffled())
-    return buildList {
-        fresh.forEachIndexed { i, item ->
-            add(item)
-            if (i % 5 == 4) old.removeFirstOrNull()?.let { add(it) }
+private typealias Short_ = Pair<String, StreamInfoItem>
+
+/** Favoured creators come up more often; one rewatch follows every five new Shorts. */
+private fun mix(perCreator: Map<String, List<StreamInfoItem>>, store: Store): List<Short_> {
+    val status = store.status()
+    val fresh = perCreator.mapValues { (_, list) -> ArrayDeque(list.filter { it.url !in status }) }
+    val all = perCreator.flatMap { (creator, list) -> list.map { creator to it } }
+    // Replayed ones first, then other watched ones; skipped ones never return.
+    val old = (all.filter { status[it.second.url] == "l" }.shuffled() +
+        all.filter { status[it.second.url] == "w" }.shuffled()).toMutableList()
+    val result = mutableListOf<Short_>()
+    var newInRow = 0
+    while (true) {
+        val last = result.lastOrNull()?.first
+        val waiting = fresh.filterValues { it.isNotEmpty() }.keys
+        if (waiting.isEmpty() && old.isEmpty()) break
+        if (old.isNotEmpty() && (newInRow >= 5 || waiting.isEmpty())) {
+            val i = old.indexOfFirst { it.first != last }.coerceAtLeast(0)
+            result += old.removeAt(i)
+            newInRow = 0
+        } else {
+            val choices = waiting.filter { it != last }.ifEmpty { waiting.toList() }
+            val weights = choices.map { kotlin.math.exp(store.score(it) * 0.5f) }
+            var pick = kotlin.random.Random.nextFloat() * weights.sum()
+            var i = 0
+            while (i < choices.lastIndex && pick >= weights[i]) { pick -= weights[i]; i++ }
+            result += choices[i] to fresh.getValue(choices[i]).removeFirst()
+            newInRow++
         }
-        addAll(old)
     }
+    return result
 }
 
 @Composable
@@ -90,7 +133,14 @@ private fun Creators(creators: Map<String, String>, onDone: () -> Unit, change: 
             }
         }) { Text("Search") }
     }
-    TextButton(onClick = onDone) { Text("Play feed") }
+    val context = LocalContext.current
+    var confirm by remember { mutableStateOf(false) }
+    Row {
+        TextButton(onClick = onDone) { Text("Play feed") }
+        TextButton(onClick = { if (confirm) Store(context).reset(); confirm = !confirm }) {
+            Text(if (confirm) "Tap again to reset" else "Reset learning")
+        }
+    }
     if (status.isNotEmpty()) Text(status, Modifier.padding(16.dp))
     LazyColumn(Modifier.fillMaxSize()) {
         items(found) { channel ->
@@ -114,7 +164,7 @@ private fun Creators(creators: Map<String, String>, onDone: () -> Unit, change: 
 
 @Composable
 private fun Feed(store: Store, creators: List<String>, manage: () -> Unit) {
-    var feed by remember { mutableStateOf<List<StreamInfoItem>?>(null) }
+    var feed by remember { mutableStateOf<List<Short_>?>(null) }
     var failed by remember { mutableIntStateOf(0) }
     var reload by remember { mutableIntStateOf(0) }
     val scope = rememberCoroutineScope()
@@ -124,10 +174,10 @@ private fun Feed(store: Store, creators: List<String>, manage: () -> Unit) {
     LaunchedEffect(reload) {
         feed = null
         val results = withContext(Dispatchers.IO) {
-            creators.map { async { runCatching { Engine.shorts(it) } } }.awaitAll()
+            creators.map { async { runCatching { it to Engine.shorts(it) } } }.awaitAll()
         }
         failed = results.count { it.isFailure }
-        feed = mix(results.mapNotNull { it.getOrNull() }, store.seen())
+        feed = mix(results.mapNotNull { it.getOrNull() }.toMap(), store)
     }
 
     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -141,7 +191,8 @@ private fun Feed(store: Store, creators: List<String>, manage: () -> Unit) {
 
     val pager = rememberPagerState { list.size }
     VerticalPager(pager, Modifier.fillMaxSize(), beyondViewportPageCount = 1) { page ->
-        val item = list[page]
+        val (creator, item) = list[page]
+        var vote by remember(item.url) { mutableStateOf("") }
         Box(Modifier.fillMaxSize()) {
             val active = page == pager.settledPage
             AsyncImage(item.thumbnails.lastOrNull()?.url, null, Modifier.fillMaxSize())
@@ -152,12 +203,11 @@ private fun Feed(store: Store, creators: List<String>, manage: () -> Unit) {
                 LaunchedEffect(item.url, attempt) { result = stream(item.url).await() }
                 LaunchedEffect(active, result) {
                     if (active && result?.isSuccess == true) {
-                        store.markSeen(item.url)
-                        list.getOrNull(page + 1)?.let { stream(it.url) }
+                        list.getOrNull(page + 1)?.let { stream(it.second.url) }
                     }
                 }
                 val info = result?.getOrNull()
-                if (info != null) ShortPlayer(info, active)
+                if (info != null) ShortPlayer(info, active) { store.watched(creator, item.url, it, info.duration) }
                 else Column(Modifier.align(Alignment.Center).padding(16.dp)) {
                     Text(result?.exceptionOrNull()?.message ?: "Loading…")
                     if (result != null) Button(onClick = {
@@ -165,8 +215,17 @@ private fun Feed(store: Store, creators: List<String>, manage: () -> Unit) {
                     }) { Text("Retry") }
                 }
             }
+            if (active) Column(Modifier.align(Alignment.CenterEnd), horizontalAlignment = Alignment.End) {
+                listOf("More like this" to 1.5f, "Less like this" to -1.5f).forEach { (label, delta) ->
+                    FilledTonalButton(
+                        onClick = { vote = label; store.adjust(creator, delta) },
+                        enabled = vote.isEmpty(),
+                        modifier = Modifier.padding(4.dp),
+                    ) { Text(if (vote == label) "✓ $label" else label) }
+                }
+            }
             Column(Modifier.align(Alignment.BottomStart).padding(16.dp)) {
-                Text(item.uploaderName.orEmpty(), style = MaterialTheme.typography.labelLarge)
+                Text(item.uploaderName.orEmpty().ifBlank { store.creators()[creator].orEmpty() }, style = MaterialTheme.typography.labelLarge)
                 Text(item.name, maxLines = 2)
             }
         }
@@ -174,7 +233,8 @@ private fun Feed(store: Store, creators: List<String>, manage: () -> Unit) {
 }
 
 @Composable
-private fun ShortPlayer(info: StreamInfo, active: Boolean) {
+private fun ShortPlayer(info: StreamInfo, active: Boolean, onWatched: (Long) -> Unit) {
+    val report by rememberUpdatedState(onWatched)
     var frozen by remember(info) { mutableLongStateOf(0L) }
     var dropped by remember(info) { mutableIntStateOf(0) }
     val started = remember(info) { System.currentTimeMillis() }
@@ -202,6 +262,20 @@ private fun ShortPlayer(info: StreamInfo, active: Boolean) {
             if (timing.isNotEmpty() && player.playWhenReady && now == last) frozen += 250
             last = now
             dropped = player.videoDecoderCounters?.droppedBufferCount ?: 0
+        }
+    }
+
+    // Adds up real playing time, including replays, and reports it on leaving this Short.
+    LaunchedEffect(player, active) {
+        if (!active) return@LaunchedEffect
+        var played = 0L
+        try {
+            while (true) {
+                delay(250)
+                if (player.isPlaying) played += 250
+            }
+        } finally {
+            report(played)
         }
     }
 
