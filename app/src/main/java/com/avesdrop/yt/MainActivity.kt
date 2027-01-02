@@ -23,6 +23,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import kotlinx.coroutines.*
+import org.schabi.newpipe.extractor.exceptions.SignInConfirmNotBotException
 import org.schabi.newpipe.extractor.stream.StreamInfo
 import org.schabi.newpipe.extractor.stream.StreamInfoItem
 
@@ -47,6 +48,7 @@ private fun App() {
     var results by remember { mutableStateOf(emptyList<StreamInfoItem>()) }
     var video by remember { mutableStateOf<StreamInfo?>(null) }
     var status by remember { mutableStateOf("") }
+    var retry by remember { mutableStateOf<(() -> Unit)?>(null) }
     var job by remember { mutableStateOf<Job?>(null) }
     val scope = rememberCoroutineScope()
     val focus = LocalFocusManager.current
@@ -54,6 +56,7 @@ private fun App() {
     fun <T> load(block: () -> T, done: (T) -> Unit) {
         job?.cancel()
         status = "Loading…"
+        retry = null
         job = scope.launch {
             try {
                 val value = withContext(Dispatchers.IO) { block() }
@@ -61,7 +64,11 @@ private fun App() {
                 done(value)
             } catch (e: CancellationException) {
                 throw e
+            } catch (e: SignInConfirmNotBotException) {
+                status = "YouTube challenged this VPN server. Switch server, then tap Retry."
+                retry = { load(block, done) }
             } catch (e: Exception) {
+                retry = { load(block, done) }
                 status = "${e.javaClass.simpleName}: ${e.message}"
             }
         }
@@ -112,6 +119,12 @@ private fun App() {
             keyboardActions = KeyboardActions(onSearch = { search(query) }),
         )
         if (status.isNotEmpty()) Text(status, Modifier.align(Alignment.CenterHorizontally).padding(16.dp))
+        if (status.isNotEmpty()) retry?.let { again ->
+            Button(
+                onClick = { Engine.reset(); again() },
+                modifier = Modifier.align(Alignment.CenterHorizontally),
+            ) { Text("Retry") }
+        }
         LazyColumn(Modifier.weight(1f)) {
             if (focused) {
                 items(suggestions) {
